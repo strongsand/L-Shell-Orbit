@@ -9,8 +9,8 @@
     <string name="health_unavailable">Report unavailable</string>
     <string name="health_load_error">Could not read local reports. Your data has been preserved.</string>
     <string name="health_retry">Retry</string>
-    <string name="health_history_empty">Closed reports appear here when data is available for a completed week or month.</string>
-    <string name="health_closed">Closed report · preserved snapshot</string>
+    <string name="health_history_empty">Completed reports appear here when data is available for a full week or month.</string>
+    <string name="health_closed">Completed report</string>
     <string name="health_so_far">So far · period in progress</string>
     <string name="health_connection">Connection health</string>
     <string name="health_coverage">%1$s%% coverage · %2$d of %3$d days with data</string>
@@ -30,8 +30,8 @@
     <string name="health_scheduled_upload">Scheduled upload · approximate daily median</string>
     <string name="health_latency">Latency</string>
     <string name="health_median">Median</string>
-    <string name="health_p90">P90</string>
-    <string name="health_p95">P95</string>
+    <string name="health_p90" formatted="false">90% of readings below</string>
+    <string name="health_p95" formatted="false">95% of readings below</string>
     <string name="health_stability">Stability</string>
     <string name="health_loss">Mean packet loss</string>
     <string name="health_loss_high">Observed time with packet loss of at least 1%%: %1$s</string>
@@ -46,7 +46,6 @@
     <string name="health_pp">pp</string>
     <string name="health_offline">Observed offline time</string>
     <string name="health_confidence">Analysis confidence</string>
-    <string name="health_confidence_factors">Coverage: %1$s%% · %2$d/%3$d days with at least 40%% coverage · %4$d latency readings · %5$d comparable tests · longest gap: %6$s</string>
     <string name="health_previous_quality">Previous coverage: %1$s</string>
     <string name="health_preserved">Earlier daily summary preserved after raw history was reduced.</string>
     <string name="health_confidence_speed">Confidence summarizes the quality of observed telemetry. A speed trend still needs enough comparable tests.</string>
@@ -64,11 +63,11 @@
     <string name="health_method">How this report is calculated</string>
     <string name="health_show">Show details</string>
     <string name="health_hide">Hide details</string>
-    <string name="health_method_text" formatted="false">Weeks start on Monday; months follow the local calendar. Closed snapshots retain original bounds and timezone. Later Beacon imports do not rewrite a snapshot.\nMedians and percentiles use mergeable distributions with relative error below 1%; never averages of medians. P90 requires 10 values and P95 requires 20. Measured zero is valid; missing remains missing.\nCoverage uses only data support: up to 1 s for Dishy history, 5 s for Beacon or 2 s for status. Retention may reduce coverage. Power and energy use valid intervals only.\nSpeed comparison uses only scheduled tests in matching 6-hour windows, with three valid results and two days in each period. Smart, manual and extreme tests are shown separately.</string>
+    <string name="health_method_text" formatted="false">Weeks start on Monday; months follow the local calendar. Completed reports keep their original period and time zone. Beacon data received later does not change a completed report.\nMedians and percentiles use mergeable distributions with relative error below 1%; never averages of medians. The 90% limit requires 10 values and the 95% limit requires 20. Measured zero is valid; missing remains missing.\nCoverage uses only data support: up to 1 s for Dishy history, 5 s for Beacon or 2 s for status. Retention may reduce coverage. Power and energy use valid intervals only.\nSpeed comparison uses only scheduled tests in matching 6-hour windows, with three valid results and two days in each period. Smart, manual and extreme tests are shown separately.</string>
     <string name="health_method_thresholds" formatted="false">High confidence: coverage and days ≥80%, ≥100 latency readings, gap below 6 h and previous coverage ≥80%. Medium: coverage/days ≥40/50% and ≥20 readings. Otherwise low.\nTrends: speed ≥10% and ≥5 Mbps download/1 Mbps upload; latency ≥10% and ≥3 ms; loss/availability ≥0.5 pp; interruptions ≥2; offline time ≥20% and ≥1 min. Telemetry comparisons require coverage ≥40% and a coverage difference ≤20 pp.\nOverall health uses availability, loss, latency and interruptions, never speed alone. It does not attribute causes.</string>
     <string name="health_method_versions">Algorithm %1$d · format %2$d</string>
     <string name="health_automatic">Automatic reports</string>
-    <string name="health_automatic_note">Local generation roughly every 6 hours, when Android allows. No new collection or network access. Force stop may defer work until reopening the app.</string>
+    <string name="health_automatic_note">Local generation roughly every 6 hours, when Android allows. No new collection or network access. Force-stopping the app may delay this until you open it again.</string>
     <string name="health_approx_value">≈ %1$s %2$s</string>
     <string name="health_value">%1$s %2$s</string>
     <string name="health_missing">No valid data</string>

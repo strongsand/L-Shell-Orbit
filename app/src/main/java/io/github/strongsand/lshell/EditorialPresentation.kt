@@ -26,6 +26,8 @@ internal fun renderTelemetryText(value: String, technical: Boolean = false,
             render(event.fromState!!.displayName), render(event.toState!!.displayName))
         CanonicalHistoryEventType.CONNECTION_LOST -> return text(R.string.editorial_stored_123)
         CanonicalHistoryEventType.CONNECTION_RESTORED -> return text(R.string.editorial_stored_122)
+        CanonicalHistoryEventType.LINK_LOST -> return text(R.string.daily_link_lost)
+        CanonicalHistoryEventType.LINK_RESTORED -> return text(R.string.daily_link_restored)
         CanonicalHistoryEventType.EXTREME_TEST -> return if (event.payload.isNotEmpty())
             text(R.string.domain_history_extreme_completed, render(event.payload)) else text(R.string.function_extreme)
         CanonicalHistoryEventType.STATE -> if (value != event.state!!.displayName) return render(event.state.displayName)
@@ -35,6 +37,7 @@ internal fun renderTelemetryText(value: String, technical: Boolean = false,
         CanonicalHistoryEventType.DEVICE_RESTART -> return text(R.string.editorial_moment_restart)
         CanonicalHistoryEventType.ETHERNET_CHANGED -> return text(R.string.editorial_moment_ethernet)
         CanonicalHistoryEventType.DOWNLOAD_PEAK -> return text(R.string.editorial_moment_download)
+        CanonicalHistoryEventType.POWER_OFF -> return text(R.string.dish_power_off_event, text(dishPowerOffLabel(event.powerOff!!)))
         else -> Unit
     }
     event.alert?.let { return text(when (it) {
@@ -51,6 +54,9 @@ internal fun renderTelemetryText(value: String, technical: Boolean = false,
         HistoryAlert.HEATING -> R.string.editorial_alert_heating
         HistoryAlert.OBSTRUCTED -> R.string.editorial_alert_obstructed
         HistoryAlert.PACKET_LOSS -> R.string.editorial_alert_loss
+        HistoryAlert.BATTERY_NEAR_TEMP_SHUTDOWN -> R.string.dish_battery_alert_temp_shutdown
+        HistoryAlert.BATTERY_TEMP_CHARGING_DISABLED -> R.string.dish_battery_alert_charge_disabled
+        HistoryAlert.BATTERY_TEMP_CHARGING_CAPPED -> R.string.dish_battery_alert_charge_capped
     }) }
     if (value.startsWith("Resolvido após ")) return text(R.string.domain_history_resolved_after, value.removePrefix("Resolvido após "))
     if (value.startsWith("Falha durou ")) return text(R.string.domain_history_outage_duration, value.removePrefix("Falha durou "))

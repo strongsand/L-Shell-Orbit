@@ -1,5 +1,6 @@
 package io.github.strongsand.lshell.beacon
 
+import io.github.strongsand.lshell.beaconprotocol.DishIdentity
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -10,6 +11,13 @@ import android.net.Network
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
+import io.github.strongsand.lshell.beaconprotocol.DishPowerStatus
+import io.github.strongsand.lshell.beaconprotocol.DishTelemetryStatus
+import io.github.strongsand.lshell.core.model.DishBattery
+import io.github.strongsand.lshell.core.model.DishPowerSource
+import io.github.strongsand.lshell.core.model.DishSignalQuality
+import io.github.strongsand.lshell.core.model.DishSupply
+import io.github.strongsand.lshell.core.model.DishUsbC
 
 interface BeaconLanClient {
     suspend fun info(device: BeaconDevice): Result<BeaconDevice>
@@ -66,7 +74,10 @@ class AndroidBeaconLanClient(private val network: Network? = null, context: Cont
                 bootId = json.optLongOrNull("boot_id"),
                 wifiRssi = json.optLongOrNull("wifi_rssi")?.toInt(),
                 acknowledgedSequence = json.optLongOrNull("acknowledged_sequence"),
-                electrical = BeaconPowerParser.parse(json, device.capabilities)
+                electrical = BeaconPowerParser.parse(json, device.capabilities),
+                operation = BeaconModeProtocol.parse(json, device.capabilities),
+                dishTelemetry = dishTelemetry(device, json, android.os.SystemClock.elapsedRealtime()),
+                dishPower = dishPower(device, json, android.os.SystemClock.elapsedRealtime())
             ).also { Log.i(TAG, "BEACON_STATUS_OK") }
         }
 
@@ -108,7 +119,9 @@ class AndroidBeaconLanClient(private val network: Network? = null, context: Cont
                         1 -> "CONNECTED"
                         0 -> "OFFLINE"
                         else -> null
-                    }
+                    },
+                    // Absent from an ESP32 and from an Android Beacon before this field.
+                    dishId = if (row.isNull(DishIdentity.KEY)) null else DishIdentity.normalize(row.optString(DishIdentity.KEY))
                 )
             }
             BeaconSyncPage(parsed, json.getLong("next_sequence"), json.getBoolean("has_more"))
@@ -164,6 +177,7 @@ class AndroidBeaconLanClient(private val network: Network? = null, context: Cont
             "factory_reset" -> "factory_reset_v1"
             "discard" -> "discard_unrecoverable_v1"
             "ack" -> "authenticated_ack_v1"
+            "operation_mode" -> BEACON_MODE_CAPABILITY
             else -> "boot_time_anchors_v1"
         }
         require(capability in verified.capabilities) { "Management command unavailable" }
@@ -199,6 +213,30 @@ class AndroidBeaconLanClient(private val network: Network? = null, context: Cont
         Unit
     }
 
+    internal suspend fun setOperatingMode(device: BeaconDevice, mode: BeaconOperatingMode): Result<BeaconRuntimeStatus> = try {
+        val verified = info(device).getOrThrow()
+        require(verified.id == device.id && verified.protocolVersion == 1 && BEACON_MODE_CAPABILITY in verified.capabilities)
+        val current = status(verified).getOrThrow()
+        require(mode in requireNotNull(current.operation).available) { "Operating mode unavailable" }
+        val token = managementCredentials?.read(device.id) ?: error("Secure setup required")
+        val confirmed = kotlinx.coroutines.withTimeout(45_000) {
+            confirmBeaconMode(mode, exchange = { requested ->
+                val challenge = managementChallenge(verified, "operation_mode").getOrThrow()
+                val nonce = BeaconManagementProtocol.challenge(challenge, verified)
+                val boot = challenge.getLong("boot_id")
+                val body = "beacon_id=${URLEncoder.encode(device.id, "UTF-8")}&nonce=$nonce&boot_id=$boot&mode=$requested"
+                request(verified, "/v1/operation-mode", method = "POST", body = body, token = token, form = true,
+                    authMessage = BeaconModeProtocol.requestMessage(device.id, nonce, boot, requested)) { json ->
+                    BeaconModeProtocol.verifyReply(json, device.id, nonce, boot, requested, token)
+                }.getOrThrow()
+            })
+        }
+        val refreshed = status(verified).getOrThrow()
+        require(refreshed.bootId == confirmed.boot && refreshed.operation?.active == mode && refreshed.operation.pending == null)
+        Result.success(refreshed)
+    } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+    catch (error: Exception) { Result.failure(error) }
+
     suspend fun discardPreview(device: BeaconDevice): Result<BeaconDiscardPreview> = runCatching {
         val challenge = managementChallenge(device, "discard").getOrThrow()
         BeaconManagementProtocol.discardPreview(challenge)
@@ -228,6 +266,7 @@ class AndroidBeaconLanClient(private val network: Network? = null, context: Cont
             val connection = (network?.openConnection(url) ?: url.openConnection()) as HttpURLConnection
             try {
                 connection.requestMethod = method
+                connection.instanceFollowRedirects = false // Never forward management proofs to a redirected host.
                 connection.connectTimeout = 3_000
                 connection.readTimeout = 10_000
                 connection.useCaches = false
@@ -266,6 +305,49 @@ class AndroidBeaconLanClient(private val network: Network? = null, context: Cont
 
     private fun JSONObject.optFiniteFloat(name: String): Float? =
         if (!has(name) || isNull(name)) null else optDouble(name).toFloat().takeIf { it.isFinite() }
+
+    internal fun dishTelemetry(device: BeaconDevice, json: JSONObject, receivedElapsed: Long): BeaconDishTelemetry? {
+        fun clock(name: String): Long? = (json.opt(name) as? Number)?.let {
+            it.toLong().takeIf { value -> value >= 0 && it.toDouble() == value.toDouble() }
+        }
+        if (DishTelemetryStatus.CAPABILITY !in device.capabilities ||
+            json.optString("current_session") != device.id || (clock("boot_id") ?: 0L) <= 0L) return null
+        val uptime = clock("beacon_uptime_ms")
+        val signalAge = DishTelemetryStatus.ageMillis(uptime, clock("dish_signal_capture_uptime_ms"))
+        val consumptionAge = DishTelemetryStatus.ageMillis(uptime, clock("dish_consumption_capture_uptime_ms"))
+        val signal = if (signalAge != null) DishSignalQuality.fromWire(json.optFiniteFloat("dish_signal_quality")) else null
+        val consumption = json.optFiniteFloat("dish_internal_consumption_w")?.takeIf { it >= 0f && consumptionAge != null }
+        if (signal == null && consumption == null) return null
+        return BeaconDishTelemetry(signal, signalAge.takeIf { signal != null },
+            consumption, consumptionAge.takeIf { consumption != null }, receivedElapsed)
+    }
+
+    /** Older collectors have neither the capability nor the object: the result is just absent. */
+    internal fun dishPower(device: BeaconDevice, json: JSONObject, receivedElapsed: Long): BeaconDishPower? {
+        if (DishPowerStatus.CAPABILITY !in device.capabilities || json.optString("beacon_id") != device.id) return null
+        val power = json.optJSONObject(DishPowerStatus.OBJECT) ?: return null
+        fun flag(name: String) = power.opt(name) as? Boolean
+        fun decimal(name: String) = (power.opt(name) as? Number)?.toFloat()?.takeIf { it.isFinite() }
+        fun whole(name: String) = (power.opt(name) as? Number)?.let { value ->
+            value.toLong().takeIf { it >= 0L && it.toDouble() == value.toDouble() }
+        }
+        val age = whole(DishPowerStatus.AGE_MS)?.takeIf { it <= DishPowerStatus.MAX_AGE_MS } ?: return null
+        val names = power.optJSONArray("sources")?.let { list -> List(list.length()) { list.optString(it) } }.orEmpty()
+        val attached = flag("battery_attached")
+        val battery = DishBattery(attached, flag("battery_charging"),
+            whole("battery_percent")?.takeIf { it <= 100L }, decimal("battery_power_w"), decimal("battery_temperature_c"),
+            whole("battery_minutes_to_charge"), whole("battery_minutes_to_empty"))
+        val usb = DishUsbC(decimal("usbc_power_w"), decimal("usbc_max_power_w")?.takeIf { it >= 0f },
+            flag("usbc_source_detected"), flag("usbc_sink_detected"))
+        val source = DishPowerSource(DishSupply.entries.filter { it.name in names }.toSet(), false,
+            when {
+                attached == false -> DishBattery(false, null, null, null, null, null, null)
+                else -> battery.takeIf { it != DishBattery(null, null, null, null, null, null, null) }
+            },
+            usb.takeIf { it != DishUsbC(null, null, null, null) }, flag("rf_idle_power_off_active"),
+            null, null, null, null)
+        return if (source.reportsBatteryOrUsbC) BeaconDishPower(source, age, receivedElapsed) else null
+    }
 
     private fun reconstructUptimeTime(receivedAt: Long, currentUptime: Long?, eventUptime: Long?): Long? =
         if (currentUptime != null && eventUptime != null && currentUptime >= eventUptime)

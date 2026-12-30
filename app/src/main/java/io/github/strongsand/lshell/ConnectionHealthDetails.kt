@@ -16,8 +16,9 @@ import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 
 @Composable internal fun HealthSpeed(ui: HealthReportUi) {
+    val summarized = setOf(TestOrigin.SCHEDULED, TestOrigin.EXTREME)
     HealthDisclosure(R.string.health_ui_speed, ui.report.period.key, OrbitSymbols.Speed, summary = {
-        val groups = ui.tests.filter { it.origin in setOf(TestOrigin.SCHEDULED, TestOrigin.EXTREME) }
+        val groups = ui.tests.filter { it.origin in summarized }
         if (groups.isEmpty()) Text(stringResource(R.string.reports_other_tests))
         groups.forEach { group ->
             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
@@ -26,8 +27,8 @@ import java.time.format.FormatStyle
                     Text(stringResource(R.string.reports_completed_tests, group.succeeded), style = MaterialTheme.typography.labelMedium)
                 }
                 FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    DirectionalMetric(true, healthValue(group.download.percentile(.5), "Mb/s", true), style = MaterialTheme.typography.titleMedium)
-                    DirectionalMetric(false, healthValue(group.upload.percentile(.5), "Mb/s", true), style = MaterialTheme.typography.titleMedium)
+                    DirectionalMetric(true, healthValue(group.download.percentile(.5), "Mbps", true), style = MaterialTheme.typography.titleMedium)
+                    DirectionalMetric(false, healthValue(group.upload.percentile(.5), "Mbps", true), style = MaterialTheme.typography.titleMedium)
                 }
             }
         }
@@ -36,8 +37,11 @@ import java.time.format.FormatStyle
             Text(stringResource(healthOriginLabel(group.origin)), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
             if (group.origin == TestOrigin.SMART) Text(stringResource(R.string.health_ui_smart_potential), style = MaterialTheme.typography.bodySmall)
             Text(stringResource(R.string.health_test_counts, group.count, group.succeeded, group.failed, group.interrupted), style = MaterialTheme.typography.bodySmall)
-            HealthValue(R.string.health_download_median, group.download.percentile(.5), "Mb/s", true)
-            HealthValue(R.string.health_upload_median, group.upload.percentile(.5), "Mb/s", true)
+            // Scheduled and extreme medians are in the summary above.
+            if (group.origin !in summarized) {
+                HealthValue(R.string.health_download_median, group.download.percentile(.5), "Mbps", true)
+                HealthValue(R.string.health_upload_median, group.upload.percentile(.5), "Mbps", true)
+            }
         }
         if (ui.tests.any { it.origin == TestOrigin.SCHEDULED }) {
             HealthDailyChart(ui.report, R.string.health_download) { day -> day.tests.filter { it.origin == TestOrigin.SCHEDULED }.fold(HealthDistribution()) { a, g -> a.merge(g.download) }.percentile(.5) }
@@ -49,19 +53,14 @@ import java.time.format.FormatStyle
     val t = ui.total
     HealthDisclosure(R.string.health_ui_quality, ui.report.period.key, OrbitSymbols.Timeline, summary = {
         ReportSummaryGrid(listOf(
-            { ReportSummaryMetric(stringResource(R.string.health_latency), healthValue(t.metric("latency").percentile(.5), "ms", true)) },
-            { ReportSummaryMetric(stringResource(R.string.health_loss), healthValue(t.metric("loss").mean, "%")) },
             { ReportSummaryMetric(stringResource(R.string.editorial_outages), if (t.stateMs > 0) t.outages.toString() else stringResource(R.string.health_missing)) },
             { ReportSummaryMetric(stringResource(R.string.editorial_offline_time), if (t.stateMs > 0) healthDuration(t.offlineMs) else stringResource(R.string.health_missing)) }
         ), minimumWidthDp = 280f)
     }) {
-        HealthValue(R.string.health_availability, t.availability, "%", digits = 2)
         Text(stringResource(R.string.health_ui_state_coverage, healthDecimal(if (t.duration > 0) t.stateMs * 100.0 / t.duration else 0.0)), style = MaterialTheme.typography.bodySmall)
-        HealthValue(R.string.health_ui_typical_latency, t.metric("latency").percentile(.5), "ms", true)
         HealthValue(R.string.health_p90, t.metric("latency").percentile(.9, 10), "ms", true)
         HealthValue(R.string.health_p95, t.metric("latency").percentile(.95, 20), "ms", true)
         HealthValue(R.string.health_ui_max_latency, t.metric("latency").maximum, "ms")
-        HealthValue(R.string.health_loss, t.metric("loss").mean, "%")
         if (t.lossHighMs > 0) Text(stringResource(R.string.health_ui_loss_high, healthDuration(t.lossHighMs)))
         if (t.outages > 0) Text(stringResource(R.string.health_ui_longest_interruption, healthDuration(t.longestOutageMs)))
         if (t.metric("latency").count > 0) HealthDailyChart(ui.report, R.string.health_latency) { it.metric("latency").percentile(.5) }
@@ -83,7 +82,6 @@ import java.time.format.FormatStyle
         if (ui.relevantEvents.isNotEmpty()) Text(stringResource(R.string.reports_relevant_events, ui.relevantEvents.values.sum()), style = MaterialTheme.typography.labelMedium)
     }) {
         if (t.powerCoveredMs > 0) {
-            Text(stringResource(R.string.health_ui_power_time, healthDuration(t.powerCoveredMs)))
             HealthDailyChart(ui.report, R.string.health_ui_power) { it.powerMean }
         }
         t.eventCounts.toSortedMap().forEach { (kind, count) -> Text(stringResource(R.string.health_event_count, stringResource(healthEventLabel(kind)), count), style = MaterialTheme.typography.bodySmall) }
@@ -93,17 +91,13 @@ import java.time.format.FormatStyle
 @Composable internal fun HealthConfidenceCard(ui: HealthReportUi) {
     val r = ui.report; val t = ui.total
     HealthDisclosure(R.string.health_confidence, r.period.key, summary = {
-        Text(stringResource(healthConfidenceLabel(r.confidence)), style = MaterialTheme.typography.titleMedium)
-        FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            HealthBadge(stringResource(R.string.health_ui_coverage_chip, healthDecimal(t.coverage, 0)))
-            HealthBadge(stringResource(R.string.health_ui_qualified_days, r.days.count { it.observedMs >= it.duration * .4 }, r.days.size))
-            HealthBadge(stringResource(R.string.health_ui_comparable_count, r.comparableTests))
-        }
-    }) {
+        // The confidence level and the coverage are already in the first card.
         Text(stringResource(if (HealthReportUiPolicy.lowCoverage(t.coverage)) R.string.health_ui_low_coverage else R.string.health_ui_confidence_basis), style = MaterialTheme.typography.bodyMedium)
+    }) {
+        Text(stringResource(R.string.health_ui_qualified_days, r.days.count { it.observedMs >= it.duration * .4 }, r.days.size))
+        Text(stringResource(R.string.health_latency_readings, t.metric("latency").count))
+        Text(stringResource(R.string.health_ui_comparable_count, r.comparableTests))
         Text(stringResource(R.string.health_ui_gap, healthDuration(t.longestGapMs)))
-        Text(stringResource(R.string.health_confidence_factors, healthDecimal(t.coverage), r.days.count { it.observedMs >= it.duration * .4 }, r.days.size,
-            t.metric("latency").count, r.comparableTests, healthDuration(t.longestGapMs)), style = MaterialTheme.typography.bodySmall)
         Text(stringResource(R.string.health_previous_quality, r.previousCoverage?.let { "${healthDecimal(it)}%" } ?: stringResource(R.string.health_missing)), style = MaterialTheme.typography.bodySmall)
         Text(stringResource(R.string.health_confidence_speed), style = MaterialTheme.typography.bodySmall)
     }
@@ -128,13 +122,13 @@ import java.time.format.FormatStyle
         t.stats.forEach { (metric, d) ->
             Text(stringResource(healthMetricLabel(metric)), style = MaterialTheme.typography.labelLarge)
             if (d.count > 0) Text(stringResource(R.string.health_stats, d.count, healthDecimal(d.minimum!!), healthDecimal(d.maximum!!), healthDecimal(d.mean!!),
-                when (metric) { "latency" -> "ms"; "loss" -> "%"; "power" -> "W"; else -> "Mb/s" }), style = MaterialTheme.typography.bodySmall)
+                when (metric) { "latency" -> "ms"; "loss" -> "%"; "power" -> "W"; else -> "Mbps" }), style = MaterialTheme.typography.bodySmall)
         }
         ui.tests.firstOrNull { it.origin == TestOrigin.UNKNOWN }?.let { group ->
             Text(stringResource(R.string.health_origin_unknown), style = MaterialTheme.typography.labelLarge)
             Text(stringResource(R.string.health_test_counts, group.count, group.succeeded, group.failed, group.interrupted))
-            HealthValue(R.string.health_download_median, group.download.percentile(.5), "Mb/s", true)
-            HealthValue(R.string.health_upload_median, group.upload.percentile(.5), "Mb/s", true)
+            HealthValue(R.string.health_download_median, group.download.percentile(.5), "Mbps", true)
+            HealthValue(R.string.health_upload_median, group.upload.percentile(.5), "Mbps", true)
         }
         if (t.hours.isNotEmpty()) {
             Text(stringResource(R.string.health_hours), style = MaterialTheme.typography.titleSmall)
@@ -160,16 +154,19 @@ import java.time.format.FormatStyle
     Text(stringResource(title), style = MaterialTheme.typography.labelLarge)
     if (HealthReportUiPolicy.showChart(values)) {
         ReportChart(buckets, stringResource(title), showAnnotations = false,
-            unit = when (title) { R.string.health_download, R.string.health_upload -> "Mb/s"; R.string.health_latency -> "ms";
+            unit = when (title) { R.string.health_download, R.string.health_upload -> "Mbps"; R.string.health_latency -> "ms";
                 R.string.health_loss, R.string.health_availability -> "%"; R.string.health_ui_power -> "W"; else -> "" },
             zone = report.period.zone)
         if (HealthReportUiPolicy.lowCoverage(coverage)) Text(stringResource(R.string.health_ui_chart_partial), style = MaterialTheme.typography.labelSmall)
     } else Text(stringResource(R.string.health_ui_chart_few), style = MaterialTheme.typography.bodySmall)
     Text(stringResource(R.string.health_ui_chart_days, HealthReportUiPolicy.chartPoints(values), report.period.days().size), style = MaterialTheme.typography.labelSmall)
     var expanded by rememberSaveable(report.period.key, title) { mutableStateOf(false) }
-    TextButton(onClick = { expanded = !expanded }) { Text(stringResource(if (expanded) R.string.health_hide else R.string.health_ui_chart_values)) }
-    if (expanded) report.days.forEachIndexed { i, d ->
+    TextButton(onClick = { expanded = !expanded }) {
+        Text(stringResource(if (expanded) R.string.health_hide else R.string.health_ui_chart_values))
+        OrbitChevron(expanded)
+    }
+    OrbitDisclosureBody(expanded, 4.dp) { report.days.forEachIndexed { i, d ->
         Text(stringResource(R.string.health_ui_labeled_value, Instant.ofEpochMilli(d.start).atZone(ZoneId.of(report.period.zone)).toLocalDate()
             .format(DateTimeFormatter.ofLocalizedDate(FormatStyle.SHORT)), buckets[i].value?.toDouble()?.let { healthDecimal(it) } ?: stringResource(R.string.health_missing)), style = MaterialTheme.typography.bodySmall)
-    }
+    } }
 }

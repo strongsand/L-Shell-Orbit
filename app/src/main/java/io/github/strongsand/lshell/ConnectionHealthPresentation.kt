@@ -75,6 +75,8 @@ internal data class HealthReportUi(val prepared: PreparedHealthReport) {
     val insights = report.insights.distinct().filter { key ->
         key == "latency_streak" || key == "smart_bias" || changes.any { it.metric == key }
     }.take(5)
+    // The comparison card already shows the primary changes.
+    val highlights = insights.filter { key -> primaryChanges.none { it.metric == key } }
     val hasQuality = total.stateMs > 0 || total.metric("latency").count > 0 || total.metric("loss").count > 0
     val hasSpeed = tests.any { it.origin != TestOrigin.UNKNOWN }
     val hasEnergy = total.powerCoveredMs > 0 || total.eventCounts.isNotEmpty()

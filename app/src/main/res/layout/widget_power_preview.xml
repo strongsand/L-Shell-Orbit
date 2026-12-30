@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android" android:id="@android:id/background" android:layout_width="match_parent" android:layout_height="match_parent" android:orientation="vertical" android:background="@drawable/widget_background_purple" android:padding="16dp">
+    <LinearLayout android:layout_width="match_parent" android:layout_height="wrap_content" android:orientation="horizontal" android:gravity="center_vertical">
+        <ImageView android:layout_width="18dp" android:layout_height="18dp" android:src="@drawable/ic_widget_bolt" android:contentDescription="@null" android:tint="@color/widget_on_purple" />
+        <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end" android:text="@string/widget_power_title" android:textColor="@color/widget_on_purple" android:textSize="14sp" android:layout_marginStart="4dp" />
+    </LinearLayout>
+    <ImageView android:layout_width="match_parent" android:layout_height="0dp" android:src="@drawable/widget_preview_trace" android:contentDescription="@null" android:layout_weight="1" android:layout_marginVertical="8dp" android:scaleType="fitCenter" />
+    <TextView android:layout_width="wrap_content" android:layout_height="wrap_content" android:maxLines="1" android:ellipsize="end" android:text="@string/widget_preview_power" android:textColor="@color/widget_on_purple" android:textSize="30sp" android:fontFamily="sans-serif-medium" />
+</LinearLayout>

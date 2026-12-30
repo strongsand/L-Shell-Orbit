@@ -9,14 +9,6 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.core.spring
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -24,7 +16,6 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.dp
 import io.github.strongsand.lshell.core.network.grpc.RouterClientInfo
 import io.github.strongsand.lshell.core.network.grpc.RouterInfo
@@ -36,6 +27,7 @@ fun RouterScreen(modifier: Modifier = Modifier) {
     val runtime = remember { RouterTelemetryRuntime.shared }
     val telemetry by rememberRouterTelemetry(includeDetails = true)
     var router by remember { mutableStateOf<RouterInfo?>(null) }
+    var lastReadingAt by remember { mutableStateOf<Long?>(null) }
     val error = telemetry.error
     val refreshing = telemetry.refreshing || (!telemetry.includesDetails && error == null)
     var confirmReboot by remember { mutableStateOf(false) }
@@ -46,8 +38,11 @@ fun RouterScreen(modifier: Modifier = Modifier) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
 
-    LaunchedEffect(telemetry.info, telemetry.includesDetails) {
-        if (telemetry.includesDetails) telemetry.info?.let { router = retainRouterSnapshot(router, it) }
+    LaunchedEffect(telemetry.info, telemetry.includesDetails, telemetry.receivedAt) {
+        if (telemetry.includesDetails) telemetry.info?.let {
+            router = retainRouterSnapshot(router, it)
+            lastReadingAt = telemetry.receivedAt
+        }
     }
 
     val info = router
@@ -57,15 +52,13 @@ fun RouterScreen(modifier: Modifier = Modifier) {
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 24.dp)) {
         item("heading") { Column {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(OrbitSymbols.Router, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.width(12.dp))
             Text(androidx.compose.ui.res.stringResource(R.string.editorial_router), style = MaterialTheme.typography.headlineLarge, modifier = Modifier.weight(1f))
             FilledTonalIconButton(enabled = !refreshing, onClick = hapticClick { runtime.requestRefresh() }) {
                 Icon(OrbitSymbols.Refresh, contentDescription = androidx.compose.ui.res.stringResource(R.string.editorial_refresh_router))
             }
         }
-        Spacer(Modifier.height(8.dp))
-        Text(stringResource(R.string.router_refresh_interval), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(stringResource(R.string.router_refresh_interval),
+            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         Box(Modifier.fillMaxWidth().padding(top = 8.dp).height(4.dp)) {
             if (refreshing) LinearProgressIndicator(Modifier.fillMaxSize())
         }
@@ -89,6 +82,100 @@ fun RouterScreen(modifier: Modifier = Modifier) {
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         } else {
+        item("state") {
+            Column {
+        RouterCard(stringResource(R.string.router_state), MaterialTheme.colorScheme.primaryContainer) {
+            if (telemetry.detailsLive) HomeStatusPill(stringResource(R.string.editorial_state_connected), HealthTone.GOOD)
+            else HomeStatusPill(lastReadingAt?.let { stringResource(R.string.last_reading_at,
+                automationTimeLabel(it, System.currentTimeMillis())) } ?: stringResource(R.string.editorial_no_reading), HealthTone.UNKNOWN)
+            Spacer(Modifier.height(8.dp))
+            // An empty list means the router did not send it, not that zero devices are connected.
+            Text(if (info.clients.isEmpty()) stringResource(
+                    if (info.clientsAvailable) R.string.router_no_clients else R.string.router_clients_unavailable)
+                else pluralStringResource(R.plurals.editorial_devices_found, info.clients.size, info.clients.size),
+                style = MaterialTheme.typography.headlineSmall, color = amoledCardContent(MaterialTheme.colorScheme.onPrimaryContainer))
+            if (info.clients.isNotEmpty() && !info.clientsAvailable) Text(stringResource(R.string.router_clients_partial),
+                style = MaterialTheme.typography.bodySmall)
+            Spacer(Modifier.height(8.dp))
+            RouterDetailRow(stringResource(R.string.router_uptime), duration(info.uptimeSeconds))
+            RouterDetailRow(stringResource(R.string.router_latency),
+                milliseconds(info.pingMs).ifBlank { stringResource(R.string.editorial_no_reading) })
+            if (telemetry.detailsLive && info.alerts.isEmpty()) Text(stringResource(R.string.router_no_alerts),
+                style = MaterialTheme.typography.bodySmall)
+        }
+        Spacer(Modifier.height(12.dp))
+            }
+        }
+        if (info.alerts.isNotEmpty()) item("alerts") {
+            Column {
+        RouterCard(stringResource(R.string.router_alerts), MaterialTheme.colorScheme.errorContainer, OrbitSymbols.Warning) {
+            info.alerts.forEach { Text("• ${stringResource(RouterClientPresentation.alertLabel(it))}") }
+        }
+        Spacer(Modifier.height(12.dp))
+            }
+        }
+        item("devices-heading") { Column {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(OrbitSymbols.Devices, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+            Spacer(Modifier.width(10.dp))
+            Text(stringResource(R.string.router_devices), style = MaterialTheme.typography.headlineSmall)
+        }
+        Spacer(Modifier.height(10.dp))
+        } }
+        if (info.clients.isEmpty()) {
+            item("no-clients") {
+                RouterCard(stringResource(if (info.clientsAvailable) R.string.router_no_clients else R.string.router_clients_unavailable), MaterialTheme.colorScheme.surfaceContainerHigh) {
+                    Text(stringResource(R.string.router_clients_empty))
+                }
+            }
+        } else {
+            if (repeaters.isNotEmpty()) {
+                item("repeaters-heading") {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(pluralStringResource(R.plurals.rich_mesh_nodes, repeaters.size), Modifier.weight(1f),
+                            style = MaterialTheme.typography.titleLarge)
+                        IconButton(onClick = hapticClick { topologyInfo = true }) {
+                            Icon(OrbitSymbols.Info, stringResource(R.string.rich_mesh_info))
+                        }
+                    }
+                }
+                items(repeaters, key = { "client:" + it.mac.ifBlank { it.ipv4.ifBlank { it.name } } }, contentType = { "client" }) { repeater ->
+                    Column { RouterClientCard(repeater); Spacer(Modifier.height(10.dp)) }
+                }
+                item("repeaters-spacing") { Spacer(Modifier.height(16.dp)) }
+            }
+            if (repeaters.isNotEmpty() && otherClients.isNotEmpty()) {
+                item("other-heading") {
+                    Column {
+                        Text(stringResource(R.string.rich_other_devices), style = MaterialTheme.typography.titleMedium)
+                        Spacer(Modifier.height(10.dp))
+                    }
+                }
+            }
+            items(otherClients, key = { "client:" + it.mac.ifBlank { it.ipv4.ifBlank { it.name } } }, contentType = { "client" }) { connected ->
+                Column { RouterClientCard(connected); Spacer(Modifier.height(10.dp)) }
+            }
+        }
+        item("devices-spacing") { Spacer(Modifier.height(10.dp)) }
+        item("networks") {
+            Column {
+        if (info.networks.isNotEmpty()) {
+            RouterCard(stringResource(R.string.router_networks), MaterialTheme.colorScheme.surfaceContainerHigh) {
+                info.networks.forEachIndexed { index, network ->
+                    if (index > 0) HorizontalDivider(Modifier.padding(vertical = 10.dp))
+                    Text(network.domain.ifBlank { context.getString(R.string.router_network_number, index + 1) }, style = MaterialTheme.typography.titleMedium)
+                    RouterDetailRow("IPv4", network.ipv4)
+                    RouterDetailRow("IPv6", network.ipv6.joinToString("\n"))
+                    RouterDetailRow(stringResource(R.string.domain_router_ethernet), network.ethernetClients.toString())
+                    RouterDetailRow(stringResource(R.string.rich_wifi_24), network.wifi24Clients.toString())
+                    RouterDetailRow(stringResource(R.string.domain_router_wifi_5), network.wifi5Clients.toString())
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+
+            }
+        }
         item("commands") {
             Column {
         RouterCard(stringResource(R.string.router_commands), MaterialTheme.colorScheme.surfaceContainerLow, OrbitSymbols.Tune) {
@@ -122,115 +209,27 @@ fun RouterScreen(modifier: Modifier = Modifier) {
 
             }
         }
-        item("state") {
-            Column {
-        RouterCard(stringResource(R.string.router_state), MaterialTheme.colorScheme.primaryContainer) {
-            Text(androidx.compose.ui.res.pluralStringResource(R.plurals.editorial_devices_found, info.clients.size, info.clients.size), style = MaterialTheme.typography.headlineSmall, color = amoledCardContent(MaterialTheme.colorScheme.onPrimaryContainer))
-            Spacer(Modifier.height(8.dp))
-            RouterDetailRow(stringResource(R.string.router_uptime), duration(info.uptimeSeconds))
-            RouterDetailRow("WAN IPv4", info.wanIpv4)
-            RouterDetailRow("WAN IPv6", info.wanIpv6.joinToString("\n"))
-        }
-        Spacer(Modifier.height(12.dp))
-
-            }
-        }
-        item("latency") {
-            Column {
-        RouterCard(stringResource(R.string.router_latency), MaterialTheme.colorScheme.surfaceContainerLow, OrbitSymbols.Speed) {
-            RouterDetailRow("Internet", milliseconds(info.pingMs))
-            RouterDetailRow(stringResource(R.string.router_dish), milliseconds(info.dishPingMs))
-            RouterDetailRow("POP", milliseconds(info.popPingMs))
-        }
-        Spacer(Modifier.height(12.dp))
-
-            }
-        }
-        item("hardware") {
-            Column {
-        RouterCard(stringResource(R.string.router_hardware), MaterialTheme.colorScheme.surfaceContainerLow, OrbitSymbols.Memory) {
-            RouterDetailRow("ID", info.id)
-            RouterDetailRow("Hardware", info.hardware)
-            RouterDetailRow("Software", info.software)
-            RouterDetailRow(stringResource(R.string.router_factory), info.manufacturedSoftware)
-        }
-        Spacer(Modifier.height(12.dp))
-
-            }
-        }
-        item("networks") {
-            Column {
-        if (info.networks.isNotEmpty()) {
-            RouterCard(stringResource(R.string.router_networks), MaterialTheme.colorScheme.surfaceContainerHigh) {
-                info.networks.forEachIndexed { index, network ->
-                    if (index > 0) HorizontalDivider(Modifier.padding(vertical = 10.dp))
-                    Text(network.domain.ifBlank { context.getString(R.string.router_network_number, index + 1) }, style = MaterialTheme.typography.titleMedium)
-                    RouterDetailRow("IPv4", network.ipv4)
-                    RouterDetailRow("IPv6", network.ipv6.joinToString("\n"))
-                    RouterDetailRow("Ethernet", network.ethernetClients.toString())
-                    RouterDetailRow("Wi-Fi 2,4 GHz", network.wifi24Clients.toString())
-                    RouterDetailRow("Wi-Fi 5 GHz", network.wifi5Clients.toString())
+        item("technical") {
+            ReportDisclosure(stringResource(R.string.beacon_details_title), "router-technical", summary = {
+                Text(stringResource(R.string.router_technical_summary), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }) {
+                Column {
+                    RouterDetailRow("WAN IPv4", info.wanIpv4)
+                    RouterDetailRow("WAN IPv6", info.wanIpv6.joinToString("\n"))
+                    RouterDetailRow(stringResource(R.string.router_latency_dish), milliseconds(info.dishPingMs))
+                    RouterDetailRow(stringResource(R.string.router_latency_pop), milliseconds(info.popPingMs))
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    RouterDetailRow("ID", info.id)
+                    RouterDetailRow(stringResource(R.string.ui_hardware), info.hardware)
+                    RouterDetailRow(stringResource(R.string.ui_software), info.software)
+                    RouterDetailRow(stringResource(R.string.router_factory), info.manufacturedSoftware)
+                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
+                    Text(stringResource(R.string.router_boots), style = MaterialTheme.typography.titleSmall)
+                    RouterDetailRow(stringResource(R.string.router_boot_reason), routerBootLabel(info.bootReason))
+                    RouterDetailRow(stringResource(R.string.router_total), info.bootCount.takeIf { it > 0 }?.toString().orEmpty())
+                    info.bootCounts.forEach { (reason, count) -> RouterDetailRow(routerBootLabel(reason), count.toString()) }
                 }
-            }
-            Spacer(Modifier.height(12.dp))
-        }
-
-            }
-        }
-        item("boot-alerts") {
-            Column {
-        RouterCard(stringResource(R.string.router_boot_alerts), MaterialTheme.colorScheme.surfaceContainerHigh) {
-            RouterDetailRow(stringResource(R.string.router_boot_reason), routerBootLabel(info.bootReason))
-            RouterDetailRow(stringResource(R.string.router_total), info.bootCount.takeIf { it > 0 }?.toString().orEmpty())
-            info.bootCounts.forEach { (reason, count) -> RouterDetailRow(routerBootLabel(reason), count.toString()) }
-            HorizontalDivider(Modifier.padding(vertical = 8.dp))
-            if (info.alerts.isEmpty()) Text(stringResource(R.string.router_no_alerts))
-            else info.alerts.forEach { Text("• ${stringResource(RouterClientPresentation.alertLabel(it))}", color = MaterialTheme.colorScheme.error) }
-        }
-        Spacer(Modifier.height(20.dp))
-
-            }
-        }
-        item("devices-heading") { Column {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(OrbitSymbols.Devices, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
-            Spacer(Modifier.width(10.dp))
-            Text(stringResource(R.string.router_devices), style = MaterialTheme.typography.headlineSmall)
-        }
-        Spacer(Modifier.height(10.dp))
-        } }
-        if (info.clients.isEmpty()) {
-            item("no-clients") {
-                RouterCard(stringResource(R.string.router_no_clients), MaterialTheme.colorScheme.surfaceContainerHigh) {
-                    Text(stringResource(R.string.router_clients_empty))
-                }
-            }
-        } else {
-            if (repeaters.isNotEmpty()) {
-                item("repeaters-heading") {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Text(pluralStringResource(R.plurals.rich_mesh_nodes, repeaters.size), Modifier.weight(1f),
-                            style = MaterialTheme.typography.titleLarge)
-                        IconButton(onClick = hapticClick { topologyInfo = true }) {
-                            Icon(OrbitSymbols.Info, stringResource(R.string.rich_mesh_info))
-                        }
-                    }
-                }
-                items(repeaters, key = { "client:" + it.mac.ifBlank { it.ipv4.ifBlank { it.name } } }, contentType = { "client" }) { repeater ->
-                    Column { RouterClientCard(repeater); Spacer(Modifier.height(10.dp)) }
-                }
-                item("repeaters-spacing") { Spacer(Modifier.height(16.dp)) }
-            }
-            if (repeaters.isNotEmpty() && otherClients.isNotEmpty()) {
-                item("other-heading") {
-                    Column {
-                        Text(stringResource(R.string.rich_other_devices), style = MaterialTheme.typography.titleMedium)
-                        Spacer(Modifier.height(10.dp))
-                    }
-                }
-            }
-            items(otherClients, key = { "client:" + it.mac.ifBlank { it.ipv4.ifBlank { it.name } } }, contentType = { "client" }) { connected ->
-                Column { RouterClientCard(connected); Spacer(Modifier.height(10.dp)) }
             }
         }
         }
@@ -263,9 +262,6 @@ fun RouterScreen(modifier: Modifier = Modifier) {
 @Composable
 internal fun RouterClientCard(client: RouterClientInfo) {
     var details by rememberSaveable(client.mac, client.ipv4, client.name) { mutableStateOf(false) }
-    val motion = LocalOrbitMotion.current
-    val rotation = androidx.compose.animation.core.animateFloatAsState(if (details) 180f else 0f,
-        OrbitMotion.spec(OrbitMotionRole.SETTLE, motion), label = "client disclosure")
     val role = stringResource(RouterClientPresentation.roleLabel(client.role))
     val band = stringResource(RouterClientPresentation.interfaceLabel(client.interfaceKind))
     val status = stringResource(if (client.active) R.string.router_active else R.string.router_inactive)
@@ -280,31 +276,29 @@ internal fun RouterClientCard(client: RouterClientInfo) {
                 }
                 Text("$role · $band", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 HomeStatusPill(status, if (client.active) HealthTone.GOOD else HealthTone.UNKNOWN)
-                client.signalDbm?.let {
-                    val value = format(it)
-                    val spoken = stringResource(R.string.rich_signal_spoken, value)
-                    Text("${stringResource(R.string.router_signal)} · $value dBm",
-                        Modifier.clearAndSetSemantics { contentDescription = spoken }, style = MaterialTheme.typography.labelLarge)
-                }
             }
             val counters = RouterClientPresentation.counters(client)
             if (counters.isNotEmpty()) ReportSummaryGrid(counters.map { (label, value) ->
                 { ReportSummaryMetric(stringResource(label), bytes(value)) }
             }, minimumWidthDp = 300f)
-            TextButton(onClick = hapticClick { details = !details },
-                modifier = Modifier.semantics { stateDescription = disclosure }) {
-                Text(stringResource(R.string.router_details))
-                Icon(OrbitSymbols.ExpandMore, null, Modifier.graphicsLayer { rotationZ = rotation.value })
-            }
-            AnimatedVisibility(details,
-                enter = if (motion) fadeIn() + expandVertically(animationSpec = OrbitMotion.spec(OrbitMotionRole.STATE, true)) else EnterTransition.None,
-                exit = if (motion) fadeOut() + shrinkVertically(animationSpec = OrbitMotion.spec(OrbitMotionRole.STATE, true)) else ExitTransition.None) {
-                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+            Column {
+                TextButton(onClick = hapticClick { details = !details },
+                    modifier = Modifier.semantics { stateDescription = disclosure }) {
+                    Text(stringResource(R.string.router_details))
+                    OrbitChevron(details)
+                }
+                OrbitDisclosureBody(details, 2.dp) {
                     Text(stringResource(R.string.router_unassigned), style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                     RouterDetailRow("IPv4", client.ipv4)
                     RouterDetailRow("IPv6", client.ipv6.joinToString("\n"))
                     RouterDetailRow("MAC", client.mac)
+                    client.signalDbm?.let {
+                        val spoken = stringResource(R.string.rich_signal_spoken, format(it))
+                        Box(Modifier.clearAndSetSemantics { contentDescription = spoken }) {
+                            RouterDetailRow(stringResource(R.string.router_signal), "${format(it)} dBm")
+                        }
+                    }
                     if (client.snrDb != null) RouterDetailRow(stringResource(R.string.router_snr), "${format(client.snrDb)} dB")
                     if (client.connectedSeconds > 0) RouterDetailRow(stringResource(R.string.router_associated), duration(client.connectedSeconds))
                     if (LocalExperience.current.technical) {
@@ -354,6 +348,6 @@ private fun duration(seconds: Long): String {
 private fun bytes(value: Long): String = when {
     value >= 1_000_000_000 -> String.format(Locale.getDefault(), "%.1f GB", value / 1_000_000_000.0)
     value >= 1_000_000 -> String.format(Locale.getDefault(), "%.1f MB", value / 1_000_000.0)
-    value >= 1_000 -> String.format(Locale.getDefault(), "%.1f KB", value / 1_000.0)
+    value >= 1_000 -> String.format(Locale.getDefault(), "%.1f kB", value / 1_000.0)
     else -> "$value B"
 }

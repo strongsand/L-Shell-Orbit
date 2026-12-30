@@ -11,7 +11,6 @@
     <string name="rich_temperature">Temperature</string>
     <string name="rich_normal">Normal</string>
     <string name="rich_attention">Attention</string>
-    <string name="rich_software">Software · %1$s</string>
     <string name="rich_loss">Loss %1$s</string>
     <string name="rich_latency">POP latency</string>
     <string name="rich_signal_above">Above noise floor</string>

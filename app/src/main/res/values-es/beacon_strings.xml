@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="beacon_title">L-Shell Beacon</string>
-    <string name="beacon_subtitle">Recolección local continua sin el teléfono</string>
     <string name="beacon_description">El Beacon guarda lecturas de la antena aunque el teléfono no esté cerca. Cuando la app vuelve a la misma red, sincroniza los registros pendientes.</string>
     <string name="beacon_search">Buscar Beacon</string>
     <string name="beacon_configure">Configurar Beacon</string>
@@ -23,16 +22,13 @@
     <string name="beacon_wifi_local_note">Las credenciales permanecen en el Beacon y no se envían a internet.</string>
     <string name="beacon_wifi_connecting">Conectando Beacon a la red…</string>
     <string name="beacon_wifi_connecting_body">Esto puede tardar unos segundos.</string>
-    <string name="beacon_lan_searching">Buscando Beacon en la red local…</string>
     <string name="beacon_setup_complete">Beacon conectado</string>
     <string name="beacon_setup_complete_body">%1$s está en la red local y listo para registrar el historial de Starlink.</string>
     <string name="beacon_verify_network">Comprobar en la red local</string>
     <string name="beacon_paired_success">Beacon emparejado de forma segura</string>
-    <string name="beacon_online_recording">En la red local • recopilando datos</string>
     <string name="beacon_online_syncing">En la red local • sincronizando</string>
     <string name="beacon_online_dishy_unavailable">En la red local • sin acceso a la antena</string>
     <string name="beacon_online_ready">En la red local • esperando la recopilación</string>
-    <string name="beacon_online_storage_error">En la red local • error de almacenamiento</string>
     <string name="beacon_ready_to_configure">Listo para configurar</string>
     <string name="beacon_offline">Beacon no encontrado en la red local</string>
     <string name="beacon_pending">Datos pendientes de sincronización</string>
@@ -43,7 +39,6 @@
     <string name="beacon_last_sync">Última sincronización</string>
     <string name="beacon_storage">Almacenamiento usado</string>
     <string name="beacon_retention">Retención estimada</string>
-    <string name="beacon_retention_days">%1$d días (depende del firmware)</string>
     <string name="beacon_firmware">Firmware</string>
     <string name="beacon_wifi">Wi-Fi</string>
     <string name="beacon_connected">Conectado</string>
@@ -56,7 +51,7 @@
     <string name="beacon_view_history">Ver historial</string>
     <string name="beacon_settings">Ajustes</string>
     <string name="beacon_forget">Olvidar Beacon</string>
-    <string name="beacon_forget_body">Se eliminarán los datos de emparejamiento guardados en este teléfono.</string>
+    <string name="beacon_forget_body">Se eliminarán de este teléfono el emparejamiento, la clave de acceso y el registro de la última sincronización. Tendrás que emparejar de nuevo para recibir lecturas.\n\nEl historial ya guardado en este teléfono y las lecturas almacenadas en el Beacon no se borrarán.</string>
     <string name="beacon_back">Volver</string>
     <string name="beacon_try_again">Intentar de nuevo</string>
     <string name="beacon_error_title">Problema con el Beacon</string>
@@ -67,7 +62,7 @@
     <string name="beacon_error_pairing">No se pudo emparejar el Beacon. Mantenlo cerca del teléfono e inténtalo de nuevo.</string>
     <string name="beacon_error_bond_inconsistent">El vínculo Bluetooth guardado ya no es válido. Olvida L-Shell Beacon en los ajustes de Bluetooth de Android e inténtalo de nuevo.</string>
     <string name="beacon_error_credential">No se pudo preparar la conexión segura. Intenta configurar el Beacon de nuevo.</string>
-    <string name="beacon_error_sync">No se pudieron sincronizar los registros. Revisa los detalles a continuación antes de intentarlo de nuevo.</string>
+    <string name="beacon_error_sync">No se pudieron sincronizar las lecturas. Comprueba que el Beacon esté encendido y en la misma red.</string>
     <string name="beacon_benefit_history">Historial continuo</string>
     <string name="beacon_benefit_outages">Registro de cortes</string>
     <string name="beacon_benefit_phone">Recolección sin teléfono</string>
@@ -75,7 +70,7 @@
     <string name="beacon_benefit_local">Funcionamiento local</string>
     <string name="beacon_benefit_cloud">Sin depender de la nube</string>
     <string name="beacon_setup_intro">Con el firmware 0.1.0 instalado en el ESP32:</string>
-    <string name="beacon_setup_steps">1. Enciende Beacon cerca del teléfono.\n2. Pulsa Configurar Beacon.\n3. Elige el dispositivo encontrado y acepta el emparejamiento de Android.\n4. Introduce la red Wi-Fi local.\n5. Espera a que Beacon aparezca en la red.</string>
+    <string name="beacon_setup_steps">1. Enciende Beacon cerca del teléfono.\n2. Pulsa Configurar Beacon ESP32.\n3. Elige el dispositivo encontrado y acepta el emparejamiento de Android.\n4. Introduce la red Wi-Fi local.\n5. Espera a que Beacon aparezca en la red.</string>
     <string name="beacon_led_title">LED del Beacon</string>
     <string name="beacon_led_states">Pulso lento: iniciando\nParpadeando: esperando emparejamiento\nApagado: funcionamiento normal\nParpadeo rápido: sincronización\nPatrón de error: problema</string>
     <string name="beacon_button_title">Botón físico</string>
@@ -85,7 +80,6 @@
     <string name="beacon_notifications">Notificaciones del Beacon</string>
     <string name="beacon_notify_offline">Avisar cuando no se encuentre el Beacon en la red local</string>
     <string name="beacon_notify_dishy">Avisar cuando no haya acceso a la antena</string>
-    <string name="beacon_requires_firmware">Protocolo local v1</string>
     <string name="beacon_address">Dirección local</string>
     <string name="beacon_status">Estado</string>
     <string name="beacon_unknown">No informado</string>
@@ -94,7 +88,7 @@
     <string name="beacon_yes">Disponible</string>
     <string name="beacon_no">No disponible</string>
     <string name="beacon_background_sync">Sincronizar en segundo plano</string>
-    <string name="beacon_background_explanation">Sincroniza con el Beacon por la red local a intervalos aproximados para ahorrar batería. Cerrar la app mantiene la programación; forzar detención puede suspenderla hasta la próxima apertura.</string>
+    <string name="beacon_background_explanation">Sincroniza con el Beacon por la red local a intervalos aproximados para ahorrar batería. Cerrar la app mantiene la programación; forzar la detención de la app puede suspenderla hasta la próxima apertura.</string>
     <string name="beacon_background_interval">Cada %1$d minutos</string>
     <string name="beacon_error_history_time">No se pudo recuperar la hora de algunos registros del Beacon. Siguen pendientes en el dispositivo y no se han marcado como sincronizados.</string>
     <string name="beacon_management_title">Mantenimiento del Beacon</string>

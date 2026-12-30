@@ -17,8 +17,8 @@ class BeaconSyncTest {
     private val preferences = object : BeaconSyncCursor {
         override fun configuredBeacon() = device
         override fun pairedBeacon(): PairedBeacon? = null
-        override fun lastSyncedSequence() = cursor
-        override fun setLastSyncedSequence(sequence: Long) { actions += "cursor"; cursor = sequence }
+        override fun lastSyncedSequence(beaconId: String) = cursor
+        override fun setLastSyncedSequence(beaconId: String, sequence: Long) { actions += "cursor"; cursor = sequence }
     }
     private val sink = object : BeaconHistorySink {
         override fun latestBeaconSequence(beaconId: String) = durable

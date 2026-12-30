@@ -19,7 +19,9 @@ internal enum class BackupCategory(val path: String) {
     TESTS("tests/results.jsonl"), EXTREME("tests/extreme.jsonl"),
     TRAFFIC("traffic/sessions.jsonl"), DAILY("reports/daily.jsonl"),
     WEEKLY("reports/weekly.jsonl"), MONTHLY("reports/monthly.jsonl"),
-    DAYS("history/observation-days.jsonl"), SETTINGS("settings/preferences.json")
+    DAYS("history/observation-days.jsonl"), SETTINGS("settings/preferences.json"),
+    /** Optional: an archive made before antenna profiles does not have it. */
+    ANTENNAS("antennas/profiles.jsonl")
 }
 
 internal class BackupException(val reason: Reason, cause: Throwable? = null) : IOException(reason.name, cause) {

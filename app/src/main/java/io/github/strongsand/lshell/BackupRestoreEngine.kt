@@ -14,7 +14,7 @@ internal data class BackupRestorePlan(val counts: Map<BackupCategory, BackupMerg
 
 /** Same commit as restored SQLite rows. A file flag alone cannot prove SQLite committed. */
 internal object BackupDatabaseSchema {
-    const val VERSION = 8
+    const val VERSION = 10
     const val RECEIPT_SQL = "CREATE TABLE IF NOT EXISTS backup_restore_receipts (restore_id TEXT PRIMARY KEY, backup_id TEXT NOT NULL, committed_ms INTEGER NOT NULL)"
 }
 
@@ -106,7 +106,7 @@ internal class BackupRestoreEngine(private val root: File, private val backend: 
     }
     companion object {
         fun validTarget(target: String) = target == "traffic_sessions.json" ||
-            target.matches(Regex("daily_reports/report_[0-9]+\\.(json|snapshot)")) ||
+            target.matches(Regex("daily_reports/report_[0-9]+(_[0-9a-f]{16})?\\.(json|snapshot)")) ||
             target.matches(Regex("extreme_tests/extreme_[0-9]+\\.json")) ||
             target.matches(Regex("restored_tests/result_[A-Za-z0-9_-]{1,100}\\.json"))
     }

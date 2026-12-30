@@ -81,7 +81,7 @@ internal class BackupCoordinator(context: Context) {
                 emit(BackupRecordCodec.wrap(BackupCategory.TRAFFIC, TrafficSessionMetadata.json(saved)))
             } }
             progress(BackupCategory.DAILY)
-            writer.records(BackupCategory.DAILY) { emit -> files("daily_reports", Regex("report_[0-9]+\\.json")).forEach {
+            writer.records(BackupCategory.DAILY) { emit -> files("daily_reports", Regex("report_[0-9]+(_[0-9a-f]{16})?\\.json")).forEach {
                 emit(BackupRecordCodec.wrap(BackupCategory.DAILY, readJson(it)))
             } }
             progress(BackupCategory.SETTINGS)
@@ -184,6 +184,7 @@ internal fun backupArchivedTest(detail: JSONObject, now: Long): JSONObject {
     return JSONObject().put("schema", 1).put("id", d.getLong("id").toString()).put("origin", origin)
         .put("start", d.getLong("start")).put("end", d.getLong("end")).put("outcome", d.getString("phase"))
         .put("download", JSONArray(down)).put("upload", JSONArray(up)).put("latency", JSONArray(latency)).put("detail", d)
+        .apply { if (!d.isNull("dish_id")) put("dish_id", d.getString("dish_id")) }
 }
 
 private class AndroidBackupBackend(private val app: Context) : BackupRestoreBackend {
@@ -202,12 +203,16 @@ private class AndroidBackupBackend(private val app: Context) : BackupRestoreBack
                 val operation = JSONObject().put("target", target).put("payload", name).put("sha256", backupHash(file))
                 operations.write((operation.toString() + "\n").toByteArray(Charsets.UTF_8))
             }
+            val attributedDaily by lazy { DailyReportStore(File(app.filesDir, "daily_reports")).all().filter { it.dishId != null } }
             listOf(BackupCategory.DAILY, BackupCategory.EXTREME).forEach { category ->
                 var added = 0L; var existing = 0L
                 backup.records(category) { record -> val data = record.getJSONObject("data")
-                    val target = if (category == BackupCategory.DAILY) "daily_reports/report_${data.getLong("end")}.json"
+                    val target = if (category == BackupCategory.DAILY) "daily_reports/${reportFileName(data.getLong("end"), BackupRecordCodec.dish(data, BackupRecordCodec.DAILY_DISH).dishId)}.json"
                         else "extreme_tests/extreme_${data.getLong("id")}.json"
-                    if (File(app.filesDir, target).exists() || !identities.add(target)) existing++ else {
+                    // An older archive may hold a report that the user has since said belongs to a dish.
+                    val attributed = category == BackupCategory.DAILY && data.isNull(BackupRecordCodec.DAILY_DISH) && attributedDaily.any {
+                        it.start == data.getLong("start") && it.end == data.getLong("end") && it.createdAt == data.getLong("created") }
+                    if (attributed || File(app.filesDir, target).exists() || !identities.add(target)) existing++ else {
                         require(index < 10000); added++; addFile(target, data)
                         if (category == BackupCategory.DAILY) addFile(target.removeSuffix("json") + "snapshot", JSONObject().put("backupId", backup.manifest.id))
                     }
@@ -271,7 +276,7 @@ private class AndroidBackupBackend(private val app: Context) : BackupRestoreBack
 }
 
 private fun backupPreferences(app: Context): List<BackupPreference> {
-    val defaults: Map<String, Any> = mapOf("theme" to "SYSTEM", "amoled_colors" to "ORIGINAL", "technical" to false,
+    val defaults: Map<String, Any> = mapOf("theme" to "SYSTEM", "haptics" to "STANDARD", "technical" to false,
         "silent_alerts" to false, "interval_seconds" to 60, "ar_max_distance_km" to 1000,
         "hour" to 21, "minute" to 0, "notify" to true, "history" to true, "retention" to "THIRTY", "format" to "BOTH",
         "scheduled" to false, "smart" to false, "interval" to 6, "cooldown" to 12, "smart_limit" to 1,

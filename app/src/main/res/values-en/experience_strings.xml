@@ -29,7 +29,7 @@
     <string name="technical_source">Source: %1$s</string>
     <string name="functions_monitoring">Monitoring</string>
     <string name="functions_starlink">Starlink</string>
-    <string name="functions_tests">Tests and health</string>
+    <string name="functions_tests">Tests</string>
     <string name="functions_beacon">Beacon</string>
     <string name="functions_tools">Tools</string>
     <string name="functions_search">Search functions</string>
@@ -50,7 +50,6 @@
     <string name="function_test_history">Test history</string>
     <string name="function_controls">Terminal and controls</string>
     <string name="dashboard_loss">Packet loss detected: %1$s</string>
-    <string name="beacon_sync_flow">Beacon → phone · %1$d acknowledged pages</string>
     <string name="beacon_contact">Last contact</string>
     <string name="beacon_boot_id">Boot generation</string>
     <string name="beacon_wifi_rssi">Wi-Fi signal</string>

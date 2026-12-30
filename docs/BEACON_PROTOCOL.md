@@ -1,8 +1,10 @@
 # L-Shell Beacon Protocol v1
 
-Authenticated LAN ACK and management are described below. Reserved encrypted
-LAN pairing and OTA are separate features. See [Beacon authentication and
-compatibility](BEACON-SECURITY.md) for canonical proofs and compatibility limits.
+> CURRENT contract with historical/reserved sections — reviewed 2026-10-17.
+> Authenticated LAN ACK/management is implemented in later sections below;
+> reserved cryptographic LAN pairing/OTA is a different feature. Do not infer that
+> ACK is unprotected from the original scope paragraph. [BEACON-SECURITY](BEACON-SECURITY.md)
+> summarizes exact current proofs, nonce lifetimes and legacy compatibility.
 
 Status: interoperable contract for Android provisioning, ESP32 collection and local history sync.  
 Protocol version: `1`  
@@ -13,12 +15,12 @@ This document is the source of truth for communication between L-Shell Orbit and
 ## Principles
 
 Optional development extension (2026-10-24):
-electrical simulation schema 1 adds the opt-in
+[electrical simulation schema 1](BEACON-POWER-MONITOR.md) adds the opt-in
 `electrical_simulation_v1` capability and `/v1/status.electrical` envelope only in
 the ESP32 simulator build. It never adds simulated values to v1 history or its
 `power_watts` field. Default firmware capabilities/responses, public read policy,
-record version, boot anchors and authenticated ACK are unchanged. Orbit consumes that envelope in its optional Power Monitor and identifies simulated
-readings explicitly; it does not merge them into Starlink history.
+record version, boot anchors and authenticated ACK are unchanged. Current Orbit
+ignores that new envelope; a labeled Power Monitor consumer is future work.
 
 - Local network only; no cloud service or Starlink account.
 - A new setup requires an encrypted and bonded BLE link plus an unexpired authenticated setup session. A factory-unconfigured Beacon opens setup automatically; a configured Beacon requires an explicit long BOOT-button hold to reopen setup.
@@ -272,6 +274,8 @@ With the stock `huge_app.csv` data partition (approximately 896 KiB), reserving 
 
 `GET /v1/history?after=<sequence>&limit=<n>` returns records with a sequence greater than `after`, in ascending order. `limit` is clamped to 1–500. The response contains `record_version`, `beacon_uptime_ms`, `beacon_boot_id`, `from_sequence`, `to_sequence`, `next_sequence`, `has_more` and `records`; each record carries its own `boot_id`. A cursor older than the circular buffer begins at the oldest retained record, creating an observable sequence gap without inventing missing samples.
 
+A record may carry the optional string `dish_id`, the hardware id reported by the dish. The Android Beacon omits it when unknown; the ESP32 firmware and earlier Android Beacons never send it. Readers accept it absent or null and must not infer a dish from the connection.
+
 Firmware advertising `authenticated_ack_v1` accepts `POST /v1/history/ack` only with a one-use management challenge, `Authorization: Beacon-HMAC <proof>` and a form body containing `beacon_id`, `nonce` and decimal `sequence`. The canonical request proof is `POST\nack\n<beacon_id>\n<nonce>\n<sequence>` (literal LF separators, no trailing LF). The response contains `ok`, `through_sequence` and `response_mac`, signed over `ACCEPTED\nack\n<beacon_id>\n<nonce>\n<sequence>`. Sequence must be positive, no newer than the newest retained or already acknowledged sequence; malformed/future values are rejected before any ACK persistence or reclaim. The nonce is consumed before a valid ACK's storage operation, including if that operation fails. An unauthenticated or legacy JSON ACK cannot advance this firmware's checkpoint. Normally ACK only advances the durable NVS checkpoint. Under storage pressure, acknowledging the complete retained range permits reclaim of the drained data file; sequences are not reset.
 
 Android validates `/v1/info`, reads history metadata, starts from the greater of its persisted preference cursor and the maximum `beacon_sequence` already in `dish_history.db`, downloads pages, validates monotonic sequence and finite metrics, and imports each page in one SQLite transaction. Only after that transaction succeeds does it send ACK and advance its cursor. The unique partial index on `(beacon_id, beacon_sequence)` makes retries idempotent. Imported rows use source `BEACON` and the same history table consumed by charts, timeline, reports, investigator and energy views.
@@ -495,6 +499,17 @@ Reset during RPC, power cuts, fresh bonding, Android Keystore, LED and flash-pre
 discard/reclaim require physical validation before deployment.
 
 
+## Optional ESP32 operating modes (Next, 2026-10-26)
+
+`operation_mode_v1` / `electrical_v1` add optional `/v1/status.operation` metadata
+and authenticated POST `/v1/operation-mode`. Existing endpoints, electrical
+schema 1, history records, ACK/HMAC canonical messages, boot anchors and NSD remain
+unchanged. The new action uses its own boot/target-bound request and signed
+effective/pending/error result; admission alone is not configuration confirmation.
+See [the complete extension and compatibility contract](BEACON-MODULAR-MONITORING.md).
+Legacy firmware/Lab need not advertise or implement it. It is not an Android Host
+capability or a published firmware migration.
+
 ## Android host adapter (phase 2)
 
 The independent Android host uses the same v1 history/challenge/HMAC/ACK wire
@@ -504,4 +519,5 @@ It advertises the existing NSD service on a dynamic LAN port and pairs through a
 private on-screen QR, not BLE. Orbit validates identity and signed challenge
 before storing its token in the existing encrypted credential store. No time
 anchor/reset/discard endpoint is implemented for Android; physical Beacon paths
-remain unchanged. The Android host application is distributed separately from Orbit.
+remain unchanged. See [Android host](ANDROID-BEACON-HOST.md) for schemas, timestamp
+validity, pending-data retention, bounded server, recovery and physical QA.

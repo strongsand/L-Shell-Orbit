@@ -2,6 +2,8 @@ package io.github.strongsand.lshell
 
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.material3.*
@@ -36,7 +38,8 @@ import java.time.ZoneId
 import java.util.Locale
 
 internal data class TrafficView(val analysis: TrafficAnalysis, val series: Map<TrafficMetric, MetricHistorySeries>,
-    val power: MetricHistorySeries = MetricHistorySeries(analysis.start, analysis.end, emptyList(), 0, emptyList()))
+    val power: MetricHistorySeries = MetricHistorySeries(analysis.start, analysis.end, emptyList(), 0, emptyList()),
+    val bursts: List<TrafficBurst> = emptyList())
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -49,14 +52,17 @@ fun TrafficMonitorScreen(snapshot: DishySnapshot, samples: List<TelemetrySample>
     val controller = remember { TrafficSessionController.get(context) }
     val activityState by controller.state.collectAsState()
     val sessionRevision by TrafficSessionStore.revision.collectAsState()
-    val scope = rememberCoroutineScope()
+    val tasks = rememberCoroutineScope()
     val haptics = rememberDashHaptics()
     var minutes by rememberSaveable { mutableIntStateOf(15) }
     var series by rememberSaveable { mutableIntStateOf(when (initial) { MetricDetailKind.UPLOAD -> 1; MetricDetailKind.POWER -> 2; else -> 0 }) }
-    var quality by rememberSaveable { mutableStateOf(false) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
+    val antennas by AntennaProfiles.state.collectAsState()
+    val viewed = antennas.viewed
     var showSessions by rememberSaveable { mutableStateOf(false) }
-    var sessions by remember { mutableStateOf<List<TrafficSession>>(emptyList()) }
+    var allSessions by remember { mutableStateOf<List<TrafficSession>>(emptyList()) }
+    // The recording in progress stays reachable whichever antenna is being viewed.
+    val sessions = remember(allSessions, viewed) { allSessions.filter { it.active || viewed.includes(it.dishId) } }
     var revision by remember { mutableIntStateOf(0) }
     var failed by remember { mutableStateOf(false) }
     var metadataFailed by remember { mutableStateOf(false) }
@@ -71,15 +77,18 @@ fun TrafficMonitorScreen(snapshot: DishySnapshot, samples: List<TelemetrySample>
         if (granted && trafficNotificationsAllowed(context)) nameDialog = true else permissionHelp = true
     }
     var name by rememberSaveable { mutableStateOf("") }
+    var recordSeries by rememberSaveable { mutableIntStateOf(3) }
+    var identifyDevices by rememberSaveable { mutableStateOf(false) }
     var showHelp by rememberSaveable { mutableStateOf(false) }
-    var archiveExpanded by rememberSaveable { mutableStateOf(false) }
     var selectedEvent by remember { mutableStateOf<TrafficEvent?>(null) }
     var exportResult by remember { mutableStateOf<Int?>(null) }
     val technical = LocalExperience.current.technical
     val active = sessions.firstOrNull { it.active }
     val session = sessions.firstOrNull { it.id == selectedId }
+    // A recording keeps its own antenna; the open window follows the selector.
+    val scope = session?.let { AntennaScope.of(it.dishId) } ?: viewed
     val cadence = if (minutes > 15 || (session != null && now - session.startedAt > 900_000)) 30_000 else 5_000
-    val refreshKey = snapshot.timestamp / cadence
+    val refreshKey = remember(snapshot.timestamp, samples) { historyRefreshTime(snapshot.timestamp, samples) } / cadence
     DisposableEffect(lifecycle) {
         val prefs = BeaconPreferences(context)
         val listener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
@@ -90,22 +99,19 @@ fun TrafficMonitorScreen(snapshot: DishySnapshot, samples: List<TelemetrySample>
         onDispose { prefs.stopObservingSync(listener); lifecycle.removeObserver(observer) }
     }
     // Visible clock only: no RPC, history query or statistical calculation from this timer.
-    val passiveSampleTime = listOfNotNull(
-        snapshot.timestamp.takeIf { series != 2 && it > 0L },
-        livePower?.timestamp?.takeIf { series >= 2 && it > 0L }
-    ).minOrNull()?.takeIf {
-        active == null && session == null && snapshot.isOnline && !snapshot.isFromCache
+    val currentTimes = listOf(snapshot.timestamp, livePower?.timestamp ?: 0L).takeIf {
+        active == null && snapshot.isOnline && !snapshot.isFromCache
     }
-    LaunchedEffect(lifecycle, active?.id, session?.id, passiveSampleTime) {
+    LaunchedEffect(lifecycle, active?.id, currentTimes) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             now = System.currentTimeMillis()
             if (active != null) {
                 while (isActive) { now = System.currentTimeMillis(); delay(1_000) }
-            } else if (passiveSampleTime != null) {
-                // One freshness deadline, not a ticker, for the passive current-reading panel.
-                val age = now - passiveSampleTime
-                if (age in 0L..15_000L) {
-                    delay(15_001L - age)
+            } else if (currentTimes != null) {
+                // One deadline per displayed reading, not a ticker, for the passive current panel.
+                while (isActive) {
+                    val oldestFresh = currentTimes.map { now - it }.filter { it in 0L..15_000L }.maxOrNull() ?: break
+                    delay(15_001L - oldestFresh)
                     now = System.currentTimeMillis()
                 }
             }
@@ -114,51 +120,58 @@ fun TrafficMonitorScreen(snapshot: DishySnapshot, samples: List<TelemetrySample>
     var initialSelectionDone by rememberSaveable { mutableStateOf(false) }
     var handledRequest by rememberSaveable { mutableIntStateOf(-1) }
     LaunchedEffect(revision, sessionRevision, requestedSessionId, requestId) {
-        try { sessions = withContext(Dispatchers.IO) { store.read() }; metadataFailed = false }
+        try { allSessions = withContext(Dispatchers.IO) { store.read() }; metadataFailed = false }
         catch (e: CancellationException) { throw e }
         catch (_: Exception) { metadataFailed = true }
-        if (requestedSessionId != null && handledRequest != requestId && sessions.any { it.id == requestedSessionId }) {
+        val requested = allSessions.firstOrNull { it.id == requestedSessionId }
+        if (requested != null && handledRequest != requestId) {
+            AntennaProfiles.choose(context, AntennaScope.of(requested.dishId))
             selectedId = requestedSessionId; showSessions = false
-            series = when (sessions.first { it.id == requestedSessionId }.mode) {
+            series = when (requested.mode) {
                 TrafficSessionMode.DOWNLOAD -> 0; TrafficSessionMode.UPLOAD -> 1; TrafficSessionMode.ENERGY -> 2; TrafficSessionMode.BOTH -> 3
             }
             initialSelectionDone = true; handledRequest = requestId
         } else if (!initialSelectionDone) {
-            sessions.firstOrNull { it.active }?.let {
+            allSessions.firstOrNull { it.active }?.let {
                 selectedId = it.id
                 series = when (it.mode) { TrafficSessionMode.DOWNLOAD -> 0; TrafficSessionMode.UPLOAD -> 1; TrafficSessionMode.ENERGY -> 2; TrafficSessionMode.BOTH -> 3 }
             }
             initialSelectionDone = true
         }
     }
-    var viewScope by remember { mutableStateOf<Pair<Int, String?>?>(null) }
-    LaunchedEffect(minutes, selectedId, session?.endedAt, session?.startedAt, refreshKey, revision) {
+    var viewScope by remember { mutableStateOf<Triple<Int, String?, AntennaScope>?>(null) }
+    LaunchedEffect(minutes, selectedId, session?.endedAt, session?.startedAt, refreshKey, revision, scope) {
         loading = true
-        val newScope = minutes to selectedId
+        val newScope = Triple(minutes, selectedId, scope)
         if (newScope != viewScope) { view = null; exportResult = null; viewScope = newScope }
         try {
-            val end = session?.endedAt ?: System.currentTimeMillis()
+            val end = session?.endedAt ?: maxOf(System.currentTimeMillis(), session?.startedAt ?: 0L)
             val start = session?.startedAt ?: (end - minutes * 60_000L)
-            val rows = withContext(Dispatchers.IO) { HistoryStore(context).use { it.between(start - 5_000, end) } }
+            val rows = withContext(Dispatchers.IO) { HistoryStore(context).use { it.between(start - 5_000, end, scope) } }
             view = withContext(Dispatchers.Default) {
-                val live = samples.filter { it.timestamp >= start - 5_000 && it.timestamp < end }.map {
-                    HistoryEntry(it.timestamp, if (it.isHistory) "terminal_history" else "reading", "",
-                        it.downloadMbps, it.uploadMbps, it.latencyMs, it.dropPercent, powerWatts = it.powerWatts)
-                }
-                val livePowerEntry = livePower?.takeIf { snapshot.isOnline && !snapshot.isFromCache && it.timestamp in (start - 5_000) until end }?.let {
-                    listOf(HistoryEntry(it.timestamp, "terminal_history", "", powerWatts = it.powerWatts))
+                val live = samples.filter { it.timestamp >= start - 5_000 && it.timestamp < end && scope.includes(it.dishId) }
+                    .map { it.toHistoryEntry() }
+                val livePowerEntry = livePower?.takeIf { scope.includes(snapshot.dishId) && snapshot.isOnline && !snapshot.isFromCache && it.timestamp in (start - 5_000) until end }?.let {
+                    listOf(HistoryEntry(it.timestamp, "terminal_history", "", powerWatts = it.powerWatts,
+                        historyKey = it.historyKey))
                 }.orEmpty()
-                val status = snapshot.takeIf { it.isOnline && !it.isFromCache && it.timestamp in start until end }?.let {
+                val status = snapshot.takeIf { scope.includes(it.dishId) && it.isOnline && !it.isFromCache && it.timestamp in start until end }?.let {
                     listOf(HistoryEntry(it.timestamp,"reading","",it.throughput.downlinkMbps,it.throughput.uplinkMbps,
                         it.latency.popPingLatencyMs,it.latency.popPingDropRate * 100,it.obstruction.obstructionPercentage,
                         dishState = it.state.name, activeAlerts = it.alerts.getActiveAlertsList().joinToString("|")))
                 }.orEmpty()
-                val liveEvents = events.filter { it.timestamp in start until end }.map { HistoryEntry(it.timestamp, "event", it.description) }
-                val allRows = rows + live + livePowerEntry + status + liveEvents
+                val liveEvents = events.filter { it.timestamp in start until end && scope.includes(it.dishId) }.map { HistoryEntry(it.timestamp, "event", it.description) }
+                val allRows = mergeTelemetryHistory(rows, live + livePowerEntry) + status + liveEvents
                 val analyzed = TrafficSessionAnalyzer.analyze(allRows, start, end)
+                val bursts = if (session?.mode?.includesDownload == true) {
+                    TrafficBurstDetector.detect(
+                        TrafficSessionAnalyzer.segments(analyzed.points, TrafficMetric.DOWNLOAD, start, end),
+                        end, session.active
+                    )
+                } else emptyList()
                 TrafficView(analyzed, TrafficMetric.entries.associateWith {
                     TrafficChartPresentation.series(analyzed, it)
-                }, MetricHistorySeriesBuilder.build(allRows, HistoricalMetric.POWER, start, end))
+                }, MetricHistorySeriesBuilder.build(allRows, HistoricalMetric.POWER, start, end), bursts)
             }
             failed = false
         } catch (e: CancellationException) { throw e }
@@ -168,17 +181,29 @@ fun TrafficMonitorScreen(snapshot: DishySnapshot, samples: List<TelemetrySample>
     fun operation(action: suspend () -> Unit) {
         if (busy) return
         busy = true
-        scope.launch {
+        tasks.launch {
             try { action() }
             catch (e: CancellationException) { throw e }
             catch (_: Exception) { failed = true }
             finally { busy = false }
         }
     }
+    fun exportSession() {
+        val recording = session ?: return
+        val analysis = view?.analysis ?: return
+        operation {
+            try {
+                ReportArchive.exportTraffic(context,recording,analysis)
+                exportResult = R.string.traffic_export_ok; haptics.perform(DashFeedback.CONFIRM)
+            } catch (e: CancellationException) { throw e }
+            catch (_: Exception) { exportResult = R.string.traffic_export_error }
+        }
+    }
+    val pickFolder = rememberArchiveFolderPicker(onError = { exportResult = R.string.traffic_export_error }) { exportSession() }
     fun openSession(id: String, mode: TrafficSessionMode? = sessions.firstOrNull { it.id == id }?.mode) {
+        allSessions.firstOrNull { it.id == id }?.let { AntennaProfiles.choose(context, AntennaScope.of(it.dishId)) }
         selectedId = id; showSessions = false
         series = when (mode) { TrafficSessionMode.DOWNLOAD -> 0; TrafficSessionMode.UPLOAD -> 1; TrafficSessionMode.ENERGY -> 2; else -> 3 }
-        quality = true
     }
     androidx.activity.compose.BackHandler(showSessions || selectedId != null) {
         if (showSessions) showSessions = false else selectedId = null
@@ -197,9 +222,8 @@ fun TrafficMonitorScreen(snapshot: DishySnapshot, samples: List<TelemetrySample>
             else -> listOf(TrafficMetric.DOWNLOAD)
         }
     }
-    val visibleCharts = remember(primary, series, quality) {
-        val base = primary.map { it.name } + if (series == 2 || series == 3) listOf("POWER") else emptyList()
-        base + if (quality) listOf(TrafficMetric.LATENCY.name, TrafficMetric.LOSS.name) else emptyList()
+    val visibleCharts = remember(primary, series) {
+        primary.map { it.name } + if (series == 2 || series == 3) listOf("POWER") else emptyList()
     }
     val orderedCharts = remember(chartOrder, visibleCharts) {
         chartOrder.filter { it in visibleCharts }
@@ -212,23 +236,30 @@ fun TrafficMonitorScreen(snapshot: DishySnapshot, samples: List<TelemetrySample>
                 IconButton(onClick = hapticClick {
                     if (showSessions) showSessions = false else if (selectedId != null) selectedId = null else onBack()
                 }) { Icon(OrbitSymbols.ArrowBack,stringResource(R.string.traffic_back)) }
-                Text(stringResource(R.string.traffic_title),Modifier.weight(1f).semantics { heading() },
+                Text(stringResource(R.string.traffic_title),Modifier.weight(1f).orbitSharedBounds("destination:TRAFFIC").semantics { heading() },
                     style = MaterialTheme.typography.titleLarge)
                 IconButton(onClick = hapticClick { showHelp = true }) {
                     Icon(OrbitSymbols.Info, stringResource(R.string.traffic_how))
                 }
             }
         }
+        if (session == null) antennaSelector(antennas)
         if (failed || metadataFailed) item(key = "error") {
             Text(stringResource(R.string.traffic_error),color = MaterialTheme.colorScheme.error)
             TextButton(onClick = hapticClick { revision++ }) { Text(stringResource(R.string.traffic_retry)) }
         }
-        item(key = "recording-controls") {
-            TrafficRecordingControls(active,activityState,now,busy,
-                canRecord = !failed && !metadataFailed,recordingsShown = showSessions,
+        // Kept while the recordings list is open, so the buttons below do not move under the finger.
+        // A saved recording opens on its own; a recording in progress can always be stopped from here.
+        if (session == null || active != null || showSessions) item(key = "live") {
+            val current = snapshot.takeIf { it.isOnline && !it.isFromCache && now - it.timestamp in 0..15_000 }
+            fun valid(value: Float?) = value?.takeIf { it.isFinite() && it >= 0 }
+            TrafficLiveCard(TrafficLiveReading(valid(current?.throughput?.downlinkMbps), valid(current?.throughput?.uplinkMbps),
+                if (snapshot.isOnline && !snapshot.isFromCache) recentAntennaPower(livePower, now) else null),
+                active,activityState,now,busy,
+                canRecord = !failed && !metadataFailed, savedCount = sessions.count { !it.active }, recordingsShown = showSessions,
                 canOpenActive = active != null && (selectedId != active.id || showSessions),
                 onRecord = hapticClick {
-                    name = ""
+                    name = ""; recordSeries = series
                     if (trafficNotificationsAllowed(context)) nameDialog = true
                     else if (android.os.Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(
                             context,android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED)
@@ -246,6 +277,7 @@ fun TrafficMonitorScreen(snapshot: DishySnapshot, samples: List<TelemetrySample>
                 onRetry = hapticClick { operation { controller.restoreFromVisibleApp() } })
         }
         if (showSessions) {
+            item(key = "recordings-title") { SectionHeading(stringResource(R.string.traffic_sessions)) }
             if (sessions.isEmpty()) item {
                 Column(Modifier.padding(vertical = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     if (loading) Text(stringResource(R.string.traffic_loading), color = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -256,98 +288,67 @@ fun TrafficMonitorScreen(snapshot: DishySnapshot, samples: List<TelemetrySample>
                 }
             }
             items(sessions,key = { it.id }) { saved ->
-                Surface(onClick = hapticClick { openSession(saved.id) },shape = DashDesign.section,
-                    color = MaterialTheme.colorScheme.surfaceContainerLow,modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp)) {
-                    Column(Modifier.padding(16.dp),verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(saved.name,style = MaterialTheme.typography.titleMedium)
-                        Text(trafficDate(saved.startedAt,saved.timezone),style = MaterialTheme.typography.bodySmall)
-                        Text(if (saved.active) stringResource(R.string.traffic_session_active)
-                            else trafficShortDuration(saved.endedAt!! - saved.startedAt),style = MaterialTheme.typography.labelLarge)
+                val interaction = rememberPressSource()
+                Surface(onClick = hapticClick { openSession(saved.id) },interactionSource = interaction,shape = DashDesign.section,
+                    color = MaterialTheme.colorScheme.surfaceContainerLow,modifier = Modifier.fillMaxWidth().pressMotion(interaction,.98f).heightIn(min = 64.dp)) {
+                    Row(Modifier.padding(16.dp),verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f),verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            Text(saved.name,style = MaterialTheme.typography.titleMedium)
+                            Text(if (saved.active) stringResource(R.string.traffic_session_active)
+                                else trafficDate(saved.startedAt,saved.timezone) + " · " + trafficShortDuration(saved.endedAt!! - saved.startedAt),
+                                style = MaterialTheme.typography.bodyMedium,color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        Icon(OrbitSymbols.ChevronRight,null,tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
             }
         } else {
-            if (session != null && !session.active) item(key = "session") {
-                Surface(Modifier.fillMaxWidth(),shape = DashDesign.section,color = amoledCardColor(MaterialTheme.colorScheme.primaryContainer)) {
-                    Column(Modifier.padding(16.dp),verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                        Text(session.name,style = MaterialTheme.typography.titleLarge)
-                        Text(stringResource(if (session.active) R.string.traffic_session_active else R.string.traffic_session_done)
-                            + " • " + trafficShortDuration((session.endedAt ?: now) - session.startedAt),
-                            style = MaterialTheme.typography.labelLarge)
-                        Text(trafficDate(session.startedAt,session.timezone),style = MaterialTheme.typography.bodySmall)
-                        if (session.interrupted) Text(stringResource(R.string.session_interrupted),
-                            style = MaterialTheme.typography.bodySmall)
+            if (session != null) item(key = "session") {
+                Surface(Modifier.fillMaxWidth(),shape = DashDesign.section,color = MaterialTheme.colorScheme.surfaceContainerLow) {
+                    Column(Modifier.padding(16.dp),verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        // The live card above already names and times the recording in progress.
+                        if (session.active) Text(stringResource(R.string.traffic_showing_recording),
+                            style = MaterialTheme.typography.titleMedium)
+                        else {
+                            Text(stringResource(R.string.traffic_session_done),style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary)
+                            Text(session.name,Modifier.semantics { heading() },style = MaterialTheme.typography.titleLarge)
+                            Text(trafficDate(session.startedAt,session.timezone) + " · " +
+                                trafficShortDuration((session.endedAt ?: now) - session.startedAt),style = MaterialTheme.typography.bodyMedium)
+                            if (antennas.selectable) Text(antennaName(scope, antennas), style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            if (session.interrupted) Text(stringResource(R.string.session_interrupted),
+                                style = MaterialTheme.typography.bodySmall)
+                        }
+                        OrbitActionButton(style = OrbitActionStyle.COMMAND,modifier = Modifier.padding(top = 8.dp),
+                            onClick = hapticClick { selectedId = null }) {
+                            Text(stringResource(if (session.active) R.string.traffic_other_periods else R.string.traffic_live_window))
+                        }
+                        if (active == null) TextButton(onClick = hapticClick { showSessions = true },
+                            modifier = Modifier.heightIn(min = 48.dp)) {
+                            Text(stringResource(R.string.traffic_saved_recordings,sessions.count { !it.active }))
+                        }
                     }
                 }
             }
-            if (session != null) item(key = "live-window") {
-                TextButton(onClick = hapticClick { selectedId = null }) { Text(stringResource(R.string.traffic_live_window)) }
-            }
             item(key = "controls") {
-                Surface(Modifier.fillMaxWidth(), shape = DashDesign.section, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-                    Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (session == null || session.active) {
-                            val current = snapshot.takeIf { it.isOnline && !it.isFromCache && now - it.timestamp in 0..15_000 }
-                            val currentPower = if (snapshot.isOnline && !snapshot.isFromCache) recentAntennaPower(livePower, now) else null
-                            BoxWithConstraints(Modifier.fillMaxWidth()) {
-                                val narrow = maxWidth / LocalDensity.current.fontScale < 320.dp
-                                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                                    if (series == 3 && !narrow) Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                                        TrafficCurrent(stringResource(R.string.traffic_download),current?.throughput?.downlinkMbps,Modifier.weight(1f))
-                                        TrafficCurrent(stringResource(R.string.traffic_upload),current?.throughput?.uplinkMbps,Modifier.weight(1f))
-                                    } else {
-                                        if (series == 0 || series == 3) TrafficCurrent(stringResource(R.string.traffic_download),current?.throughput?.downlinkMbps)
-                                        if (series == 1 || series == 3) TrafficCurrent(stringResource(R.string.traffic_upload),current?.throughput?.uplinkMbps)
-                                    }
-                                    if (series == 2 || series == 3) TrafficCurrent(stringResource(R.string.editorial_dish_power),currentPower,unit = "W")
-                                }
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    TrafficSeriesSelector(series, R.string.traffic_series) { series = it }
+                    if (session == null) {
+                        Text(stringResource(R.string.traffic_window),Modifier.semantics { heading() },style = MaterialTheme.typography.labelLarge)
+                        LazyRow(Modifier.selectableGroup(),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            items(listOf(5,15,30,60,120,360,1440),key = { it }) { m ->
+                                OrbitFilterChip(minutes == m,hapticClick { minutes = m },modifier = Modifier.heightIn(min = 48.dp),label = {
+                                    Text(stringResource(if (m < 60) R.string.traffic_minutes else R.string.traffic_hours,if (m < 60) m else m / 60))
+                                })
                             }
                         }
-
-                        if (session == null) {
-                            Text(stringResource(R.string.traffic_window),Modifier.semantics { heading() },style = MaterialTheme.typography.labelLarge)
-                            LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                                items(listOf(5,15,30,60,120,360,1440),key = { it }) { m ->
-                                    OrbitFilterChip(minutes == m,hapticClick { minutes = m },modifier = Modifier.heightIn(min = 48.dp),label = {
-                                        Text(stringResource(if (m < 60) R.string.traffic_minutes else R.string.traffic_hours,if (m < 60) m else m / 60))
-                                    },leadingIcon = if (minutes == m) {{ Icon(OrbitSymbols.Check,null,Modifier.size(18.dp)) }} else null)
-                                }
-                            }
-                        }
-                        TrafficSeriesSelector(series) { series = it }
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(stringResource(R.string.traffic_quality),Modifier.weight(1f),style = MaterialTheme.typography.bodyMedium)
-                            val qualityLabel = stringResource(R.string.traffic_quality)
-                            Switch(quality,hapticToggle { quality = it }, modifier = Modifier.semantics { contentDescription = qualityLabel })
-                            IconButton(enabled = !loading, onClick = hapticClick { revision++ }) {
-                                Icon(OrbitSymbols.Refresh,stringResource(R.string.traffic_refresh))
-                            }
-                        }
-                        Box(Modifier.fillMaxWidth().height(4.dp)) {
-                            if (loading) {
-                                val loadingLabel = stringResource(R.string.traffic_loading)
-                                LinearProgressIndicator(Modifier.fillMaxSize().semantics { contentDescription = loadingLabel })
-                            }
-                        }
-                        shownView?.let { v ->
-                            val a = v.analysis
-                            val powerOrigin = TrafficSessionAnalyzer.origin(v.power.points.filter {
-                                it.time >= v.power.start && it.measurement != null
-                            }.map { it.measurement!!.origin })
-                            val coverage = if (series == 2) v.power.coveragePercent else a.coveragePercent
-                            val coveredMs = if (series == 2) v.power.coveredMs else a.coveredMs
-                            val origin = when (series) {
-                                2 -> powerOrigin
-                                3 -> TrafficSessionAnalyzer.origin(listOf(a.origin, powerOrigin))
-                                else -> a.origin
-                            }
-                            FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                                Text(stringResource(R.string.traffic_coverage,trafficNumber(coverage)),style = MaterialTheme.typography.labelMedium)
-                                TrafficSourceBadge(origin)
-                                Text(stringResource(R.string.traffic_gap_short,trafficShortDuration(a.durationMs - coveredMs)),
-                                    style = MaterialTheme.typography.labelSmall,color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
+                    }
+                    // Background refreshes keep the previous charts, so only the first load needs a sign.
+                    if (loading && view == null) {
+                        val loadingLabel = stringResource(R.string.traffic_loading)
+                        LinearProgressIndicator(Modifier.fillMaxWidth().semantics { contentDescription = loadingLabel })
                     }
                 }
             }
@@ -357,8 +358,13 @@ fun TrafficMonitorScreen(snapshot: DishySnapshot, samples: List<TelemetrySample>
                     item(key = "chart:$chartId") {
                         val label = if (chartId == "POWER") stringResource(R.string.editorial_dish_power)
                             else trafficMetricName(TrafficMetric.valueOf(chartId))
+                        val motion = LocalOrbitMotion.current
                         ReorderableChart(chartId, label, chartArrangement, visibleCharts, listScroll, editorScroll,
-                            modifier = Modifier.animateItem(placementSpec = OrbitMotion.spec(OrbitMotionRole.SPATIAL, LocalOrbitMotion.current))) {
+                            modifier = Modifier.animateItem(
+                                fadeInSpec = if (motion) OrbitMotion.arrive(210) else null,
+                                placementSpec = if (motion) OrbitMotion.spec(OrbitMotionRole.SPATIAL, true) else null,
+                                fadeOutSpec = if (motion) OrbitMotion.depart(140) else null
+                            )) {
                             if (chartId == "POWER") {
                                 TrafficPowerChart(data, session?.timezone, onEvent = { selectedEvent = it })
                             } else {
@@ -367,41 +373,75 @@ fun TrafficMonitorScreen(snapshot: DishySnapshot, samples: List<TelemetrySample>
                         }
                     }
                 }
-                item(key = "summary") { SectionHeading(stringResource(R.string.traffic_summary)) }
+                val coverage = if (series == 2) data.power.coveragePercent else a.coveragePercent
+                item(key = "summary") {
+                    SectionHeading(stringResource(R.string.traffic_summary),
+                        stringResource(R.string.traffic_coverage,trafficNumber(coverage)))
+                }
                 primary.forEach { metric ->
                     item(key = "stats:$metric") {
-                        if (primary.size > 1) Text(trafficMetricName(metric),Modifier.padding(bottom = 10.dp),style = MaterialTheme.typography.titleMedium)
-                        TrafficStats(a.summary(metric))
+                        TrafficStats(a.summary(metric),trafficMetricName(metric).takeIf { primary.size > 1 })
                     }
                 }
-                if (series == 2 || series == 3) {
-                    item(key = "stats:POWER") {
-                        if (series == 3) Text(stringResource(R.string.editorial_dish_power),Modifier.padding(bottom = 10.dp),style = MaterialTheme.typography.titleMedium)
-                        TrafficPowerStats(data.power)
-                    }
+                if (series == 2 || series == 3) item(key = "stats:POWER") {
+                    TrafficPowerStats(data.power,stringResource(R.string.editorial_dish_power).takeIf { series == 3 })
                 }
-                if (quality || session != null) item(key = "quality-summary") {
-                    TrafficStatGrid(listOf(
-                        stringResource(R.string.traffic_latency) + " · " + stringResource(R.string.traffic_median) to trafficValue(a.latency.median,"ms"),
-                        stringResource(R.string.traffic_loss) + " · " + stringResource(R.string.traffic_mean) to trafficValue(a.loss.mean,"%")))
+                if (session?.mode?.includesDownload == true) item(key = "download-bursts:${session.id}") {
+                    TrafficDownloadBursts(session, data, live = snapshot.isOnline && !snapshot.isFromCache)
                 }
                 item(key = "events") { TrafficEventSection(a,session?.timezone) { selectedEvent = it } }
-                if (technical) item(key = "technical") { TrafficTechnical(a,primary,data.power.takeIf { series == 2 || series == 3 }) }
-                if (session != null) item(key = "export") {
-                    OrbitActionButton(style = OrbitActionStyle.SECONDARY, onClick = hapticClick {
-                        operation {
-                            try {
-                                ReportArchive.exportTraffic(context,session,a)
-                                exportResult = R.string.traffic_export_ok; haptics.perform(DashFeedback.CONFIRM)
-                            } catch (e: CancellationException) { throw e }
-                            catch (_: Exception) { exportResult = R.string.traffic_export_error }
+                item(key = "connection") {
+                    ReportDisclosure(stringResource(R.string.traffic_connection), "traffic:connection", summary = {
+                        Text(stringResource(R.string.traffic_connection_summary,trafficValue(a.latency.median,"ms"),
+                            trafficValue(a.loss.mean,"%")),style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }) {
+                        listOf(TrafficMetric.LATENCY,TrafficMetric.LOSS).forEach { metric ->
+                            Text(trafficMetricName(metric),Modifier.semantics { heading() },style = MaterialTheme.typography.titleSmall)
+                            TrafficChart(data,metric,session?.timezone,onEvent = { selectedEvent = it })
                         }
-                    },enabled = !busy && !loading) { Text(stringResource(R.string.traffic_export)) }
-                    exportResult?.let { Text(stringResource(it)) }
-                    TextButton(onClick = hapticClick { archiveExpanded = !archiveExpanded }) {
-                        Text(stringResource(R.string.traffic_export_options))
                     }
-                    if (archiveExpanded) ReportArchiveControls()
+                }
+                item(key = "advanced") {
+                    val powerOrigin = TrafficSessionAnalyzer.origin(data.power.points.filter {
+                        it.time >= data.power.start && it.measurement != null
+                    }.map { it.measurement!!.origin })
+                    val coveredMs = if (series == 2) data.power.coveredMs else a.coveredMs
+                    val origin = when (series) {
+                        2 -> powerOrigin
+                        3 -> TrafficSessionAnalyzer.origin(listOf(a.origin, powerOrigin))
+                        else -> a.origin
+                    }
+                    ReportDisclosure(stringResource(R.string.traffic_advanced), "traffic:advanced", summary = {
+                        Text(stringResource(R.string.traffic_advanced_summary), style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }) {
+                        primary.forEach { metric ->
+                            if (primary.size > 1) Text(trafficMetricName(metric), style = MaterialTheme.typography.titleSmall)
+                            TrafficMoreStats(a.summary(metric))
+                        }
+                        if (series == 2 || series == 3) {
+                            if (series == 3) Text(stringResource(R.string.editorial_dish_power), style = MaterialTheme.typography.titleSmall)
+                            TrafficMorePowerStats(data.power)
+                        }
+                        Text(stringResource(R.string.traffic_gap_short,trafficShortDuration(a.durationMs - coveredMs)),
+                            style = MaterialTheme.typography.bodyMedium)
+                        TrafficSourceBadge(origin)
+                        if (technical) TrafficTechnical(a,primary)
+                    }
+                }
+                if (session != null) item(key = "export") {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        OrbitActionButton(style = OrbitActionStyle.SECONDARY, onClick = hapticClick {
+                            if (ReportArchivePreferences(context).tree == null) pickFolder() else exportSession()
+                        },enabled = !busy && !loading) { Text(stringResource(R.string.traffic_export)) }
+                        exportResult?.let { Text(stringResource(it)) }
+                        if (exportResult == R.string.traffic_export_error) TextButton(enabled = !busy, onClick = hapticClick(action = pickFolder)) {
+                            Text(stringResource(R.string.settings_folder_reselect))
+                        }
+                        Text(stringResource(R.string.traffic_export_options), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
             if (shownView == null && !loading) item { Text(stringResource(R.string.traffic_empty)) }
@@ -410,14 +450,23 @@ fun TrafficMonitorScreen(snapshot: DishySnapshot, samples: List<TelemetrySample>
     }
     if (showHelp) TrafficHelp { showHelp = false }
     if (nameDialog) AlertDialog(onDismissRequest = { if (!busy) nameDialog = false },
-        title = { Text(stringResource(R.string.traffic_session)) }, text = {
-            OutlinedTextField(name,{ name = it.take(120) },label = { Text(stringResource(R.string.traffic_name)) },singleLine = true)
+        title = { Text(stringResource(R.string.traffic_new_recording)) }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                TrafficSeriesSelector(recordSeries, R.string.traffic_record_what) { recordSeries = it }
+                OutlinedTextField(name, { name = it.take(120) }, label = { Text(stringResource(R.string.traffic_name)) }, singleLine = true)
+                if (recordSeries == 0 || recordSeries == 3) {
+                    TrafficDeviceOptIn(identifyDevices) { identifyDevices = it }
+                }
+            }
         }, confirmButton = { TextButton(onClick = {
             operation {
-                val started = controller.start(name, when (series) { 0 -> TrafficSessionMode.DOWNLOAD; 1 -> TrafficSessionMode.UPLOAD; 2 -> TrafficSessionMode.ENERGY; else -> TrafficSessionMode.BOTH },
+                val started = controller.start(name, when (recordSeries) { 0 -> TrafficSessionMode.DOWNLOAD; 1 -> TrafficSessionMode.UPLOAD; 2 -> TrafficSessionMode.ENERGY; else -> TrafficSessionMode.BOTH },
                     snapshot.deviceInfo.hardwareVersion.takeIf { snapshot.isOnline && it.isNotBlank() },
-                    BeaconPreferences(context).configuredBeacon() != null)
+                    BeaconPreferences(context).configuredBeacon() != null, identifyDevices,
+                    snapshot.takeIf { it.isOnline && !it.isFromCache }?.dishId)
+                AntennaProfiles.choose(context, AntennaScope.of(started.dishId))
                 openSession(started.id, started.mode); revision++; nameDialog = false
+                identifyDevices = false
                 haptics.perform(DashFeedback.CONFIRM)
             }
         },enabled = !busy) { Text(stringResource(R.string.traffic_start)) } },
@@ -435,29 +484,13 @@ fun TrafficMonitorScreen(snapshot: DishySnapshot, samples: List<TelemetrySample>
 }
 
 
-@Composable
-private fun TrafficCurrent(title: String, value: Float?, modifier: Modifier = Modifier, unit: String = "Mbps") {
-    val reading = value?.takeIf { it.isFinite() && it >= 0 }
-    val readingStyle = MaterialTheme.typography.headlineMedium.copy(fontFeatureSettings = "tnum")
-    val readingHeight = with(LocalDensity.current) { readingStyle.lineHeight.toDp() }
-    Column(modifier.fillMaxWidth().semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        // One font-scaled slot for both measured values and the unavailable dash.
-        // Different glyph/font metrics must not change the height of the surrounding card.
-        Box(Modifier.fillMaxWidth().height(readingHeight), contentAlignment = Alignment.CenterStart) {
-            Text(reading?.let { trafficNumber(it.toDouble()) } ?: "\u2014",
-                style = readingStyle, minLines = 1, maxLines = 1,
-                overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis)
-        }
-        Text(unit, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-private fun TrafficSeriesSelector(series: Int,onSelect: (Int) -> Unit) {
+private fun TrafficSeriesSelector(series: Int,@androidx.annotation.StringRes title: Int,onSelect: (Int) -> Unit) {
     val labels = listOf(R.string.traffic_download,R.string.traffic_upload,R.string.function_energy,R.string.traffic_both)
-    val description = stringResource(R.string.traffic_series)
+    val description = stringResource(title)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+    Text(description,Modifier.semantics { heading() },style = MaterialTheme.typography.labelLarge)
     BoxWithConstraints(Modifier.fillMaxWidth().semantics { contentDescription = description }) {
         if (maxWidth / LocalDensity.current.fontScale >= 320.dp) {
             SingleChoiceSegmentedButtonRow(Modifier.fillMaxWidth()) {
@@ -471,10 +504,10 @@ private fun TrafficSeriesSelector(series: Int,onSelect: (Int) -> Unit) {
         } else FlowRow(Modifier.selectableGroup(),horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             labels.forEachIndexed { index,label ->
                 OrbitFilterChip(series == index,hapticClick { onSelect(index) },modifier = Modifier.heightIn(min = 48.dp),
-                    label = { Text(stringResource(label)) },
-                    leadingIcon = if (series == index) {{ Icon(OrbitSymbols.Check,null,Modifier.size(18.dp)) }} else null)
+                    label = { Text(stringResource(label)) })
             }
         }
+    }
     }
 }
 

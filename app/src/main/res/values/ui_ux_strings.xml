@@ -7,6 +7,6 @@
     <string name="ux_clear_search">Limpar busca</string>
     <string name="ux_search_empty_detail">Tente outro nome ou limpe a busca.</string>
     <string name="ux_history_empty_detail">Os eventos aparecerão aqui conforme a antena for monitorada.</string>
-    <string name="ux_sessions_empty_detail">Inicie uma sessão para guardar uma observação do tráfego.</string>
+    <string name="ux_sessions_empty_detail">Toque em Gravar para guardar o tráfego e rever depois.</string>
     <string name="ux_tests_empty_detail">Execute um teste para registrar o primeiro resultado.</string>
 </resources>

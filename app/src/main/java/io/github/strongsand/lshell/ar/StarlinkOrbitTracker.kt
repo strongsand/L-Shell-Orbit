@@ -64,22 +64,18 @@ object StarlinkOrbitTracker {
 
     suspend fun carregarTLEs(context: Context): List<TLE> = withContext(Dispatchers.IO) {
         lastDownloadError = null
-        val cacheFile = File(context.cacheDir, "starlink_omm.json")
-        val sourceFile = File(context.cacheDir, "starlink_omm_source.txt")
-        val cachedFeed = runCatching { sourceFile.readText().trim() }.getOrDefault("celestrak_starlink")
-            .takeIf { it in setOf("celestrak_starlink", "celestrak_starlink_supgp") } ?: "celestrak_starlink"
+        val cache = OrbitCatalogCache(context.cacheDir)
         val resolver = runCatching {
             context.assets.open("starlink_generation_catalog.json").bufferedReader().use {
                 SatelliteGenerationResolver.fromJson(it.readText())
             }
         }.getOrElse { SatelliteGenerationResolver(emptyList()) }
-        fun parse(raw: String, feed: String = cachedFeed): List<TLE> = runCatching { parseCatalog(raw, feed) }.getOrDefault(emptyList()).map { orbit ->
+        fun parse(raw: String, feed: String): List<TLE> = runCatching { parseCatalog(raw, feed) }.getOrDefault(emptyList()).map { orbit ->
             orbit.copy(classification = orbit.metadata?.let(resolver::resolve) ?: SatelliteClassification())
         }
 
-        if (cacheFile.exists() && cacheFile.length() > 1_000 &&
-            (System.currentTimeMillis() - cacheFile.lastModified()) < CACHE_FRESH_MS) {
-            val parsed = runCatching { parse(cacheFile.readText()) }.getOrDefault(emptyList())
+        if (cache.isFresh(System.currentTimeMillis(), CACHE_FRESH_MS)) {
+            val parsed = cache.read()?.let { parse(it.raw, it.feed) }.orEmpty()
             if (parsed.isNotEmpty()) return@withContext parsed
         }
 
@@ -87,16 +83,16 @@ object StarlinkOrbitTracker {
             val raw = baixarComUserAgent(url) ?: continue
             val parsed = parse(raw, feed)
             if (parsed.isNotEmpty()) {
-                try { cacheFile.writeText(raw); sourceFile.writeText(feed) } catch (_: Exception) {}
+                runCatching { cache.write(OrbitCatalog(feed, raw)) } // The previous catalog stays if this fails.
                 return@withContext parsed
             }
             lastDownloadError = ArUiText(R.string.ui_ar_empty_orbits)
         }
 
-        // A stale real ephemeris is still preferable to an invented constellation.
-        for (fallback in listOf(cacheFile, File(context.cacheDir, "starlink_supplemental_tle.txt"))) {
-            val parsed = runCatching { if (fallback.exists()) parse(fallback.readText()) else emptyList() }.getOrDefault(emptyList())
-            if (parsed.isNotEmpty()) return@withContext parsed
+        // Without a download, saved orbits serve only while their positions are still usable.
+        cache.read()?.let { saved ->
+            val usable = usableOrbits(parse(saved.raw, saved.feed), System.currentTimeMillis())
+            if (usable.isNotEmpty()) return@withContext usable
         }
 
         // Sem catálogo válido, não desenhamos satélites inventados.
@@ -387,47 +383,5 @@ object StarlinkOrbitTracker {
         resultado.add(AstroObjeto(nome = "Lua", azimute = azMoon, elevacao = elMoon, tipo = TipoAstro.LUA))
 
         return resultado
-    }
-
-    private fun gerarConstelacaoFallback(): List<TLE> {
-        val now = System.currentTimeMillis()
-        val list = ArrayList<TLE>(6300)
-
-        val conchas = arrayOf(
-            Triple(53.2, 15.06, Pair(72, 22)),
-            Triple(53.2, 15.08, Pair(72, 22)),
-            Triple(43.0, 15.10, Pair(72, 28)),
-            Triple(70.0, 15.00, Pair(36, 20)),
-            Triple(97.6, 15.00, Pair(18, 20))
-        )
-
-        var idSat = 10000
-        for ((incDeg, nrev, config) in conchas) {
-            val planos = config.first
-            val satsPorPlano = config.second
-            val incRad = Math.toRadians(incDeg)
-
-            for (p in 0 until planos) {
-                val raan0 = Math.toRadians((p * (360.0 / planos)) % 360.0)
-                for (s in 0 until satsPorPlano) {
-                    val m0 = Math.toRadians((s * (360.0 / satsPorPlano)) % 360.0)
-                    idSat++
-                    list.add(
-                        TLE(
-                            name = "STARLINK-$idSat",
-                            line1 = "",
-                            line2 = "",
-                            incRad = incRad,
-                            raan0Rad = raan0,
-                            argPRad = 0.0,
-                            m0Rad = m0,
-                            nRevDay = nrev,
-                            epochTimeMs = now
-                        )
-                    )
-                }
-            }
-        }
-        return list
     }
 }

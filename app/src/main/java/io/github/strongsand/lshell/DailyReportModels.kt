@@ -80,27 +80,82 @@ data class DailyReport(
     val lossChart: List<ReportChartBucket>,
     val obstructionChart: List<ReportChartBucket>,
     val trafficChart: List<ReportChartBucket>,
-    val formatVersion: Int = CURRENT_REPORT_FORMAT
+    val formatVersion: Int = CURRENT_REPORT_FORMAT,
+    val dishTelemetry: DishTelemetryReport? = null,
+    /**
+     * Time without data after the phone lost the dish. Null identifies a report made when that time
+     * still counted as an interruption; it keeps its original numbers.
+     */
+    val outOfRange: List<ReportInterruption>? = null,
+    /** Null in a report made before antennas had profiles, or without an identified dish. */
+    val dishId: String? = null
 )
+
+/** Stored labels, translated only for display. */
+internal object ReportLabels {
+    const val LINK_LOST = "Starlink sem conexão"
+    const val LINK_RESTORED = "Conexão da Starlink restaurada"
+    const val OUT_OF_RANGE = "Antena fora de alcance"
+}
+
+data class DishTelemetryReport(
+    val snr: List<ReportChartBucket>,
+    val batteryCharge: List<ReportChartBucket>,
+    val batteryTemperature: List<ReportChartBucket>,
+    val batteryCharging: List<ReportChartBucket>,
+    val consumption: List<ReportChartBucket>,
+    val consumptionWh: Double?,
+    val consumptionSeconds: Int
+)
+
+internal fun dishTelemetryReport(entries: List<HistoryEntry>, start: Long, end: Long): DishTelemetryReport? {
+    fun series(read: (HistoryEntry) -> Float?): List<ReportChartBucket> {
+        val rows = entries.asSequence().filter { it.timestamp in start until end && read(it)?.isFinite() == true }
+            .distinctBy { it.timestamp / 1_000L }.toList()
+        return if (rows.isEmpty()) emptyList() else aggregateReportChart(rows, start, end) { read(it)!! }
+    }
+    val consumption = entries.asSequence().filter { it.timestamp in start until end }
+        .mapNotNull { row -> row.consumptionWatts?.takeIf { it.isFinite() && it >= 0f }
+            ?.let { row.timestamp / 1_000L to it } }.distinctBy { it.first }.toList()
+    val result = DishTelemetryReport(
+        series { it.signalQuality?.times(10f) },
+        series { it.batteryPercent },
+        series { it.batteryTemperatureC },
+        series { it.batteryCharging?.let { charging -> if (charging) 100f else 0f } },
+        series { it.consumptionWatts },
+        consumption.takeIf { it.isNotEmpty() }?.sumOf { it.second.toDouble() }?.div(3600.0),
+        consumption.size
+    )
+    return result.takeIf { listOf(it.snr, it.batteryCharge, it.batteryTemperature, it.batteryCharging, it.consumption).any { series -> series.isNotEmpty() } }
+}
 
 internal const val CURRENT_REPORT_FORMAT = 2
 internal const val REPORT_CHART_BUCKETS = 48
 
 object DailyReportGenerator {
-    fun generate(context: Context, start: Long, end: Long): DailyReport {
-        val entries = HistoryStore(context).use { it.between(start, end) }
-        return generate(entries, start, end)
+    fun generate(context: Context, start: Long, end: Long, scope: AntennaScope): DailyReport {
+        val entries = HistoryStore(context).use { it.between(start, end, scope) }
+        return generate(entries, start, end, System.currentTimeMillis()).copy(dishId = scope.dishId)
     }
 
-    internal fun generate(entries: List<HistoryEntry>, start: Long, end: Long): DailyReport {
-        val samples = entries.filter { it.kind == "reading" || it.kind == "terminal_history" || it.kind == "beacon_history" }
+    /** [now] tells how much detail retention has already reduced; the default is a report made on time. */
+    internal fun generate(entries: List<HistoryEntry>, start: Long, end: Long, now: Long = end): DailyReport {
+        // UNREACHABLE is a collector without contact, not an answer from the dish.
+        val heard = entries.filter { it.dishState != "UNREACHABLE" }
+        val samples = heard.filter { it.kind == "reading" || it.kind == "beacon_history" ||
+            (it.kind == "terminal_history" && (it.consumptionWatts == null ||
+                it.downloadMbps.isFinite() || it.uploadMbps.isFinite() || it.latencyMs.isFinite() ||
+                it.dropPercent.isFinite() || it.powerWatts != null)) }
             .distinctBy { it.timestamp / 1_000L }
-        val stateReadings = entries.filter { it.kind == "reading" ||
+        val stateReadings = heard.filter { it.kind == "reading" ||
             (it.kind == "beacon_history" && it.dishState != null) }
         val events = entries.filter { it.kind == "event" }.sortedBy { it.timestamp }
-        val interruptions = interruptions(events, end)
-        val offlineMs = mergeDuration(interruptions.map { it.start to it.end })
-        val onlineMs = observedCoverage(samples.map { it.timestamp })
+            .map { it to HistoryEventCodec.parse(it.label) }
+        val interruptions = interruptions(heard, start, end, now)
+        val coverage = observedCoverage(samples.map { it.timestamp }, now)
+        val outOfRange = outOfRange(events, coverage, end)
+        val offlineMs = interruptions.sumOf { it.durationMs }
+        val onlineMs = (coverage.sumOf { it.second - it.first } - offlineMs).coerceAtLeast(0L)
         val monitoredMs = (onlineMs + offlineMs).coerceAtMost((end - start).coerceAtLeast(0L))
         val availability = if (monitoredMs > 0L)
             onlineMs.toDouble().div(monitoredMs).times(100.0).coerceIn(0.0, 100.0).toFloat() else null
@@ -123,27 +178,33 @@ object DailyReportGenerator {
             val peak = period.maxBy { it.dropPercent }
             ReportMoment(peak.timestamp, "Perda elevada de pacotes", "${one(peak.dropPercent)}%")
         }
-        val alerts = events.map { it to HistoryEventCodec.parse(it.label) }
+        // Both lists are in time order, so each alert only advances through its own resolutions.
+        val resolutions = events.filter { it.second.type == CanonicalHistoryEventType.ALERT_RESOLVED }
+            .groupBy({ it.second.alertKey }, { it.first })
+        val nextResolution = HashMap<String, Int>()
+        val alerts = events
             .filter { it.second.type == CanonicalHistoryEventType.ALERT_RAISED }.map { (alert, parsed) ->
-                val resolved = events.firstOrNull { candidate ->
-                    val resolution = HistoryEventCodec.parse(candidate.label)
-                    candidate.timestamp >= alert.timestamp &&
-                        resolution.type == CanonicalHistoryEventType.ALERT_RESOLVED && resolution.alertKey == parsed.alertKey
-                }
+                val candidates = resolutions[parsed.alertKey].orEmpty()
+                var next = nextResolution[parsed.alertKey] ?: 0
+                while (next < candidates.size && candidates[next].timestamp < alert.timestamp) next++
+                nextResolution[parsed.alertKey] = next
+                val resolved = candidates.getOrNull(next)
                 ReportMoment(alert.timestamp, parsed.payload, resolved?.let {
                     "Resolvido após ${durationText(it.timestamp - alert.timestamp)}"
                 } ?: "Sem resolução registrada")
             }
-        val hardware = hardwareEvents(stateReadings)
+        val hardware = (hardwareEvents(stateReadings) +
+            events.filter { it.second.type == CanonicalHistoryEventType.POWER_OFF }
+                .map { (event, _) -> ReportMoment(event.timestamp, event.label) }).sortedBy { it.timestamp }
         val timeline = buildList {
             interruptions.forEach {
-                add(ReportMoment(it.start, "Conexão perdida", durationText(it.durationMs)))
-                if (it.resolved) add(ReportMoment(it.end, "Conexão restaurada", "Falha durou ${durationText(it.durationMs)}"))
+                add(ReportMoment(it.start, ReportLabels.LINK_LOST, durationText(it.durationMs)))
+                if (it.resolved) add(ReportMoment(it.end, ReportLabels.LINK_RESTORED, "Falha durou ${durationText(it.durationMs)}"))
             }
             addAll(alerts)
             addAll(hardware)
             addAll(lossMoments)
-            events.filter { HistoryEventCodec.parse(it.label).type == CanonicalHistoryEventType.EXTREME_TEST }.forEach {
+            events.filter { it.second.type == CanonicalHistoryEventType.EXTREME_TEST }.forEach { (it, _) ->
                 add(ReportMoment(it.timestamp, "Teste Extremo", it.label.substringAfter(": ", "Concluído")))
             }
             down?.let { add(ReportMoment(it.maximumAt, "Maior tráfego de download observado", "${one(it.maximum)} Mbps")) }
@@ -173,7 +234,8 @@ object DailyReportGenerator {
             chart(samples.filter { it.latencyMs.isFinite() && it.latencyMs > 0f }, start, end) { it.latencyMs },
             chart(lossSamples, start, end) { it.dropPercent },
             chart(stateReadings.filter { it.obstructionPercent.isFinite() }, start, end) { it.obstructionPercent },
-            chart(samples.filter { it.downloadMbps.isFinite() }, start, end) { it.downloadMbps }
+            chart(samples.filter { it.downloadMbps.isFinite() }, start, end) { it.downloadMbps },
+            dishTelemetry = dishTelemetryReport(entries, start, end), outOfRange = outOfRange
         )
     }
 
@@ -189,15 +251,48 @@ object DailyReportGenerator {
             min.first, max.first)
     }
 
-    private fun interruptions(events: List<HistoryEntry>, reportEnd: Long): List<ReportInterruption> {
+    /** Same rule as the home-screen widgets: only answers from the dish can prove an outage. */
+    private fun interruptions(heard: List<HistoryEntry>, start: Long, end: Long, now: Long): List<ReportInterruption> {
+        val drops = WidgetDropAccumulator(start, end) { time -> HistoryRetention.contiguityMs(now - time) }
+        heard.sortedBy { it.timestamp }.forEach {
+            drops.add(it.timestamp, it.kind, it.dishState, it.dropPercent.takeIf(Float::isFinite))
+        }
+        val spans = drops.finish().spans
+        return spans.mapIndexedNotNull { index, span ->
+            if (!span.down) null
+            else ReportInterruption(span.start, span.end, ReportLabels.LINK_LOST, index < spans.lastIndex)
+        }
+    }
+
+    /**
+     * Leaving home is not an outage. What remains between losing and reaching the dish again, once
+     * the native buffer or a Beacon filled its part, is time without data.
+     */
+    private fun outOfRange(events: List<Pair<HistoryEntry, ParsedHistoryEvent>>, coverage: List<Pair<Long, Long>>,
+        reportEnd: Long): List<ReportInterruption> {
         val result = mutableListOf<ReportInterruption>()
-        events.forEachIndexed { index, event ->
-            if (HistoryEventCodec.parse(event.label).type != CanonicalHistoryEventType.CONNECTION_LOST) return@forEachIndexed
-            val recovery = events.drop(index + 1).firstOrNull {
-                HistoryEventCodec.parse(it.label).type == CanonicalHistoryEventType.CONNECTION_RESTORED
+        var until = Long.MIN_VALUE
+        // Events and coverage are in time order: neither position ever moves back.
+        var next = 0
+        var heard = 0
+        events.forEachIndexed { index, (event, parsed) ->
+            if (event.timestamp < until || parsed.type != CanonicalHistoryEventType.CONNECTION_LOST) return@forEachIndexed
+            next = maxOf(next, index + 1)
+            while (next < events.size && events[next].second.type != CanonicalHistoryEventType.CONNECTION_RESTORED) next++
+            val recovery = events.getOrNull(next)?.first
+            until = recovery?.timestamp ?: reportEnd
+            var from = event.timestamp
+            fun add(to: Long, resolved: Boolean) {
+                if (to - from >= WidgetDropAccumulator.CONTIGUOUS_MS)
+                    result += ReportInterruption(from, to, ReportLabels.OUT_OF_RANGE, resolved)
             }
-            result += ReportInterruption(event.timestamp, recovery?.timestamp ?: reportEnd,
-                "Conexão perdida", recovery != null)
+            while (heard < coverage.size && coverage[heard].second <= from) heard++
+            var piece = heard
+            while (piece < coverage.size && coverage[piece].first < until) {
+                val (heardFrom, heardTo) = coverage[piece++]
+                if (heardTo > from) { add(heardFrom, true); from = maxOf(from, heardTo) }
+            }
+            add(until, recovery != null)
         }
         return result
     }
@@ -219,26 +314,13 @@ object DailyReportGenerator {
         return result
     }
 
-    private fun observedCoverage(timestamps: List<Long>): Long {
+    /** Time supported by samples, one piece per sample. */
+    private fun observedCoverage(timestamps: List<Long>, now: Long): List<Pair<Long, Long>> {
         val times = timestamps.distinctBy { it / 1_000L }.sorted()
-        if (times.isEmpty()) return 0L
-        return times.indices.sumOf { index ->
-            val gap = if (index < times.lastIndex) times[index + 1] - times[index] else 1_000L
-            if (gap in 0L..5_000L) gap.coerceAtLeast(1_000L) else 1_000L
+        return times.mapIndexed { index, time ->
+            val gap = if (index < times.lastIndex) times[index + 1] - time else 1_000L
+            time to time + if (gap in 0L..HistoryRetention.contiguityMs(now - time)) gap.coerceAtLeast(1_000L) else 1_000L
         }
-    }
-
-    private fun mergeDuration(ranges: List<Pair<Long, Long>>): Long {
-        if (ranges.isEmpty()) return 0L
-        val sorted = ranges.sortedBy { it.first }
-        var start = sorted.first().first
-        var end = sorted.first().second
-        var total = 0L
-        sorted.drop(1).forEach { (nextStart, nextEnd) ->
-            if (nextStart <= end) end = maxOf(end, nextEnd)
-            else { total += (end - start).coerceAtLeast(0L); start = nextStart; end = nextEnd }
-        }
-        return total + (end - start).coerceAtLeast(0L)
     }
 
     private fun contiguousPeriods(timestamps: List<Long>): Int {
@@ -273,20 +355,35 @@ internal fun aggregateReportChart(
     end: Long,
     value: (HistoryEntry) -> Float
 ): List<ReportChartBucket> {
-        val finiteEntries = entries.filter { value(it).isFinite() }
-        val width = ((end - start).coerceAtLeast(REPORT_CHART_BUCKETS.toLong()) /
+            val width = ((end - start).coerceAtLeast(REPORT_CHART_BUCKETS.toLong()) /
             REPORT_CHART_BUCKETS).coerceAtLeast(1L)
-        return (0 until REPORT_CHART_BUCKETS).map { index ->
+        val last = REPORT_CHART_BUCKETS - 1
+        val sums = DoubleArray(REPORT_CHART_BUCKETS)
+        val counts = IntArray(REPORT_CHART_BUCKETS)
+        val local = IntArray(REPORT_CHART_BUCKETS)
+        val beacon = IntArray(REPORT_CHART_BUCKETS)
+        for (entry in entries) {
+            val reading = value(entry)
+            if (!reading.isFinite() || entry.timestamp < start) continue
+            val index = ((entry.timestamp - start) / width).coerceAtMost(last.toLong()).toInt()
+            // The last bucket takes the remainder of the division, up to the exact end.
+            if (index == last && entry.timestamp >= end) continue
+            sums[index] += reading.toDouble()
+            counts[index]++
+            when (entry.source) {
+                io.github.strongsand.lshell.beacon.BeaconSampleSource.LOCAL_PHONE -> local[index]++
+                io.github.strongsand.lshell.beacon.BeaconSampleSource.BEACON -> beacon[index]++
+            }
+        }
+        return List(REPORT_CHART_BUCKETS) { index ->
             val from = start + index * width
-            val until = if (index == REPORT_CHART_BUCKETS - 1) end else from + width
-            val bucketEntries = finiteEntries.filter { it.timestamp >= from && it.timestamp < until }
             ReportChartBucket(
                 start = from,
-                end = until,
-                value = bucketEntries.map(value).takeIf { it.isNotEmpty() }?.average()?.toFloat(),
-                sampleCount = bucketEntries.size,
-                localCount = bucketEntries.count { it.source == io.github.strongsand.lshell.beacon.BeaconSampleSource.LOCAL_PHONE },
-                beaconCount = bucketEntries.count { it.source == io.github.strongsand.lshell.beacon.BeaconSampleSource.BEACON }
+                end = if (index == last) end else from + width,
+                value = if (counts[index] == 0) null else (sums[index] / counts[index]).toFloat(),
+                sampleCount = counts[index],
+                localCount = local[index],
+                beaconCount = beacon[index]
             )
         }
 }
@@ -304,44 +401,54 @@ class DailyReportStore internal constructor(private val directory: File, private
     init { context?.let(BackupGate::ensureRecovered); directory.mkdirs() }
 
     fun save(report: DailyReport) = synchronized(BackupGate.monitor) {
-        if (frozenFile(report.end).exists()) return@synchronized
-        val destination = File(directory, "report_${report.end}.json")
-        val temporary = File(directory, "report_${report.end}.tmp")
+        if (frozenFile(report.end, report.dishId).exists()) return@synchronized
+        write(report)
+        context?.let { app ->
+            runCatching { ReportArchiveSchedule.enqueue(app, report.end, report.dishId) }
+                .onFailure { ReportArchivePreferences(app).failed() }
+        }
+    }
+
+    private fun write(report: DailyReport) {
+        val name = reportFileName(report.end, report.dishId)
+        val destination = File(directory, "$name.json")
+        val temporary = File(directory, "$name.tmp")
         temporary.writeText(report.toJson().toString())
         if (!temporary.renameTo(destination)) {
             destination.writeText(temporary.readText())
             temporary.delete()
         }
-        staleFile(report.end).delete()
-        context?.let { app ->
-            runCatching { ReportArchiveSchedule.enqueue(app, report.end) }
-                .onFailure { ReportArchivePreferences(app).failed() }
-        }
+        staleFile(report.end, report.dishId).delete()
     }
 
-    fun get(end: Long): DailyReport? = runCatching {
-        File(directory, "report_$end.json").takeIf { it.exists() }?.readText()?.let {
+    fun get(end: Long, dishId: String? = null): DailyReport? = runCatching {
+        File(directory, "${reportFileName(end, dishId)}.json").takeIf { it.exists() }?.readText()?.let {
             reportFromJson(JSONObject(it))
         }
     }.getOrNull()
 
-    fun all(): List<DailyReport> = directory.listFiles { file ->
+    fun all(scope: AntennaScope = AntennaScope.All): List<DailyReport> = directory.listFiles { file ->
         file.name.startsWith("report_") && file.extension == "json"
     }.orEmpty().mapNotNull { runCatching { reportFromJson(JSONObject(it.readText())) }.getOrNull() }
-        .sortedByDescending { it.end }
+        .filter { scope.includes(it.dishId) }.sortedByDescending { it.end }
 
-    fun markStaleForRange(start: Long, endExclusive: Long) = synchronized(BackupGate.monitor) {
+    /** [dishIds] limits it to the dishes of the new rows. A null in it may be a linked dish, so it limits nothing. */
+    fun markStaleForRange(start: Long, endExclusive: Long, dishIds: Set<String?>? = null) = synchronized(BackupGate.monitor) {
         if (endExclusive <= start) return@synchronized
-        affectedReportEnds(all(), start, endExclusive)
-            .filterNot { frozenFile(it).exists() }.forEach { staleFile(it).writeText("beacon_history") }
+        affectedReports(all(), start, endExclusive)
+            .filter { dishIds == null || null in dishIds || it.dishId in dishIds }
+            .filterNot { frozenFile(it.end, it.dishId).exists() }
+            .forEach { staleFile(it.end, it.dishId).writeText("beacon_history") }
     }
 
     fun isStale(report: DailyReport): Boolean =
-        !frozenFile(report.end).exists() && (report.formatVersion < CURRENT_REPORT_FORMAT || staleFile(report.end).exists())
+        !frozenFile(report.end, report.dishId).exists() && (report.formatVersion < CURRENT_REPORT_FORMAT ||
+            // A report closed under the previous outage rule is not rewritten with the current one.
+            report.outOfRange != null && staleFile(report.end, report.dishId).exists())
 
-    fun refreshIfStale(end: Long, generator: (start: Long, end: Long) -> DailyReport): DailyReport? {
-        val existing = get(end) ?: return null
-        if (frozenFile(end).exists()) return existing
+    fun refreshIfStale(end: Long, dishId: String? = null, generator: (start: Long, end: Long) -> DailyReport): DailyReport? {
+        val existing = get(end, dishId) ?: return null
+        if (frozenFile(end, dishId).exists()) return existing
         val refreshed = refreshReportIfStale(existing, isStale(existing), generator)
         if (refreshed !== existing) save(refreshed)
         return refreshed
@@ -349,28 +456,56 @@ class DailyReportStore internal constructor(private val directory: File, private
 
     fun prune(keepHistory: Boolean, retentionDays: Int?) = synchronized(BackupGate.monitor) {
         val reports = all()
-        if (!keepHistory) reports.drop(1).forEach { delete(it.end) }
+        if (!keepHistory) reports.filter { it.end != reports.first().end }.forEach(::delete)
         else if (retentionDays != null) {
             val cutoff = System.currentTimeMillis() - retentionDays * 86_400_000L
-            reports.filter { it.end < cutoff }.forEach { delete(it.end) }
+            reports.filter { it.end < cutoff }.forEach(::delete)
         }
     }
 
-    private fun delete(end: Long) {
-        File(directory, "report_$end.json").delete()
-        staleFile(end).delete()
-        frozenFile(end).delete()
+    fun remove(scope: AntennaScope) = synchronized(BackupGate.monitor) { all(scope).forEach(::delete) }
+
+    /**
+     * The user said the reports without a dish belong to [dishId]. Their numbers stay as they were.
+     * When the dish already has a report of the same day, both parts are read again as one, and the
+     * old ones leave only if nothing they had measured is missing from it.
+     */
+    fun attributeLegacy(dishId: String, generator: (start: Long, end: Long) -> DailyReport) = synchronized(BackupGate.monitor) {
+        all(AntennaScope.Legacy).forEach { old ->
+            val known = get(old.end, dishId)
+            if (known == null) {
+                val frozen = frozenFile(old.end, null).takeIf { it.exists() }?.readText()
+                val stale = staleFile(old.end, null).takeIf { it.exists() }?.readText()
+                write(old.copy(dishId = dishId)) // Same report, so nothing new to archive.
+                frozen?.let { frozenFile(old.end, dishId).writeText(it) }
+                stale?.let { staleFile(old.end, dishId).writeText(it) }
+                delete(old)
+            } else if (!frozenFile(old.end, null).exists() && !frozenFile(old.end, dishId).exists()) {
+                val joined = generator(minOf(old.start, known.start), old.end)
+                if (joined.monitoredMs >= maxOf(old.monitoredMs, known.monitoredMs)) { save(joined.copy(dishId = dishId)); delete(old) }
+            }
+        }
     }
 
-    private fun frozenFile(end: Long) = File(directory, "report_$end.snapshot")
-    private fun staleFile(end: Long) = File(directory, "report_$end.stale")
+    private fun delete(report: DailyReport) {
+        File(directory, "${reportFileName(report.end, report.dishId)}.json").delete()
+        staleFile(report.end, report.dishId).delete()
+        frozenFile(report.end, report.dishId).delete()
+    }
+
+    private fun frozenFile(end: Long, dishId: String?) = File(directory, "${reportFileName(end, dishId)}.snapshot")
+    private fun staleFile(end: Long, dishId: String?) = File(directory, "${reportFileName(end, dishId)}.stale")
 }
+
+/** Unchanged for the reports that existed before profiles. The digest keeps any dish id a valid file name. */
+internal fun reportFileName(end: Long, dishId: String?): String =
+    "report_$end" + dishId?.let { "_" + backupHash(it.toByteArray(Charsets.UTF_8)).take(16) }.orEmpty()
 
 internal fun reportRangesOverlap(reportStart: Long, reportEnd: Long, dataStart: Long, dataEnd: Long): Boolean =
     reportStart < dataEnd && dataStart < reportEnd
 
-internal fun affectedReportEnds(reports: List<DailyReport>, dataStart: Long, dataEnd: Long): List<Long> =
-    reports.filter { reportRangesOverlap(it.start, it.end, dataStart, dataEnd) }.map { it.end }
+internal fun affectedReports(reports: List<DailyReport>, dataStart: Long, dataEnd: Long): List<DailyReport> =
+    reports.filter { reportRangesOverlap(it.start, it.end, dataStart, dataEnd) }
 
 internal fun refreshReportIfStale(
     report: DailyReport,
@@ -381,6 +516,7 @@ internal fun refreshReportIfStale(
 
 internal fun DailyReport.toJson() = JSONObject().apply {
     put("formatVersion", formatVersion)
+    dishId?.let { put("dishId", it) }
     put("start", start); put("end", end); put("created", createdAt); put("summary", summary)
     put("monitored", monitoredMs); put("online", onlineMs); put("offline", offlineMs)
     put("availability", availabilityPercent ?: JSONObject.NULL); put("samples", sampleCount)
@@ -394,6 +530,16 @@ internal fun DailyReport.toJson() = JSONObject().apply {
     put("timeline", momentsToJson(timeline)); put("latencyChart", chartToJson(latencyChart))
     put("lossChart", chartToJson(lossChart)); put("obstructionChart", chartToJson(obstructionChart))
     put("trafficChart", chartToJson(trafficChart))
+    outOfRange?.let { ranges -> put("outOfRange", JSONArray().apply { ranges.forEach { put(it.toJson()) } }) }
+    dishTelemetry?.let {
+        put("dishTelemetry", JSONObject().put("snr", chartToJson(it.snr))
+            .put("batteryCharge", chartToJson(it.batteryCharge))
+            .put("batteryTemperature", chartToJson(it.batteryTemperature))
+            .put("batteryCharging", chartToJson(it.batteryCharging))
+            .put("consumption", chartToJson(it.consumption))
+            .put("consumptionWh", it.consumptionWh ?: JSONObject.NULL)
+            .put("consumptionSeconds", it.consumptionSeconds))
+    }
 }
 
 private fun ReportMetric.toJson() = JSONObject().apply {
@@ -423,13 +569,25 @@ internal fun reportFromJson(json: JSONObject) = DailyReport(
     json.optJSONObject("down")?.toMetric(), json.optJSONObject("up")?.toMetric(),
     json.optJSONObject("latency")?.toMetric(), json.optLong("latencyHigh"),
     json.optJSONObject("loss")?.toMetric(), json.optInt("lossPeriods"), json.optLong("lossDuration"),
-    json.optJSONObject("obstruction")?.toMetric(), json.getJSONArray("interruptions").mapObjects {
-        ReportInterruption(it.getLong("start"), it.getLong("end"), it.getString("reason"), it.getBoolean("resolved"))
-    }, json.getJSONArray("alerts").moments(), json.getJSONArray("hardware").moments(),
+    json.optJSONObject("obstruction")?.toMetric(), json.getJSONArray("interruptions").interruptions(), json.getJSONArray("alerts").moments(), json.getJSONArray("hardware").moments(),
     json.getJSONArray("timeline").moments(), json.getJSONArray("latencyChart").chart(),
     json.getJSONArray("lossChart").chart(), json.getJSONArray("obstructionChart").chart(),
-    json.getJSONArray("trafficChart").chart(), json.optInt("formatVersion", 1)
+    json.getJSONArray("trafficChart").chart(), json.optInt("formatVersion", 1),
+    json.optJSONObject("dishTelemetry")?.let {
+        DishTelemetryReport(
+            it.getJSONArray("snr").chart(), it.getJSONArray("batteryCharge").chart(),
+            it.getJSONArray("batteryTemperature").chart(), it.getJSONArray("batteryCharging").chart(),
+            it.getJSONArray("consumption").chart(), it.optDouble("consumptionWh").takeIf(Double::isFinite),
+            it.getInt("consumptionSeconds")
+        )
+    },
+    json.optJSONArray("outOfRange")?.interruptions(),
+    if (json.isNull("dishId")) null else json.getString("dishId")
 )
+
+private fun JSONArray.interruptions() = mapObjects {
+    ReportInterruption(it.getLong("start"), it.getLong("end"), it.getString("reason"), it.getBoolean("resolved"))
+}
 
 private fun JSONObject.toMetric() = ReportMetric(getInt("count"), getDouble("min").toFloat(),
     getDouble("max").toFloat(), getDouble("avg").toFloat(), getDouble("median").toFloat(),

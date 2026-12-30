@@ -1,5 +1,7 @@
 package io.github.strongsand.lshell
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
 import org.junit.Assert.*
 import org.junit.Test
 import kotlin.random.Random
@@ -63,6 +65,42 @@ class CardLayoutTest {
     @Test fun filteredCardsStayInTheirSlotsDuringLongMoves() {
         assertEquals(listOf("power", "upload", "download", "signal", "latency"),
             CardLayoutPolicy.moveTo(ids, listOf("download", "latency", "power"), "power", "download"))
+    }
+
+    @Test fun aFullWidthCardCrossesTheEntireCompactRowInBothDirections() {
+        val order = listOf("wide", "left", "right")
+        val below = mapOf(
+            "wide" to Rect(0f, 0f, 340f, 250f),
+            "left" to Rect(0f, 262f, 164f, 338f),
+            "right" to Rect(176f, 262f, 340f, 318f)
+        )
+        val down = CardLayoutPolicy.dropTarget(order, below, "wide", Offset(170f, 330f), fullWidth = true)
+        assertEquals("right", down)
+        val moved = CardLayoutPolicy.moveTo(order, order, "wide", checkNotNull(down))
+        assertEquals(listOf("left", "right", "wide"), moved)
+        val above = mapOf(
+            "left" to Rect(0f, 0f, 164f, 76f),
+            "right" to Rect(176f, 0f, 340f, 56f),
+            "wide" to Rect(0f, 88f, 340f, 338f)
+        )
+        val up = CardLayoutPolicy.dropTarget(moved, above, "wide", Offset(185f, 26f), fullWidth = true)
+        assertEquals("left", up)
+        assertEquals(order, CardLayoutPolicy.moveTo(moved, moved, "wide", checkNotNull(up)))
+        assertNull(CardLayoutPolicy.dropTarget(moved, above, "wide", Offset(185f, 82f), fullWidth = true))
+    }
+
+    @Test fun aTallCardCanReachTheNextVisibleRowWithEitherGrip() {
+        assertEquals(Offset(170f, 324f), CardLayoutPolicy.dropProbe(300f, Offset(170f, 480f), 1f))
+        assertEquals(Offset(170f, 276f), CardLayoutPolicy.dropProbe(300f, Offset(170f, 150f), 1f))
+        assertEquals(Offset(170f, 312f), CardLayoutPolicy.dropProbe(300f, Offset(170f, 312f), 1f))
+    }
+
+    @Test fun aWideCardDoesNotSnapAgainFromStationaryOrHorizontalFingerMovement() {
+        val last = Offset(170f, 300f)
+        assertFalse(CardLayoutPolicy.canPreviewDrop(last, last, fullWidth = true, density = 1f))
+        assertFalse(CardLayoutPolicy.canPreviewDrop(last, Offset(230f, 306f), fullWidth = true, density = 1f))
+        assertTrue(CardLayoutPolicy.canPreviewDrop(last, Offset(170f, 324f), fullWidth = true, density = 1f))
+        assertTrue(CardLayoutPolicy.canPreviewDrop(last, Offset(185f, 300f), fullWidth = false, density = 1f))
     }
 
     @Test fun repeatedMixedReordersAndSizesKeepTheSameIdentitySet() {
@@ -137,5 +175,12 @@ class CardLayoutTest {
         assertEquals(listOf("upload", "download", "latency", "signal", "power"), saved)
     }
 
-
+    @Test fun dragFeedbackRespectsDisabledAndSubtlePreferences() {
+        for (event in listOf(DashFeedback.DRAG_STARTED, DashFeedback.DRAG_SNAP, DashFeedback.DRAG_COMPLETED)) {
+            assertNull(hapticGesture(event, HapticLevel.OFF))
+            assertEquals(HapticGesture.SOFT_TICK, hapticGesture(event, HapticLevel.SUBTLE))
+        }
+        assertEquals(HapticGesture.START, hapticGesture(DashFeedback.DRAG_STARTED, HapticLevel.STANDARD))
+        assertEquals(HapticGesture.END, hapticGesture(DashFeedback.DRAG_COMPLETED, HapticLevel.STANDARD))
+    }
 }

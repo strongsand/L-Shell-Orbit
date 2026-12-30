@@ -11,8 +11,4 @@
         <item quantity="one">%1$d interrupción. Mayor duración: %2$s.</item>
         <item quantity="other">%1$d interrupciones. Mayor duración: %2$s.</item>
     </plurals>
-    <plurals name="editorial_retention_days">
-        <item quantity="one">%1$d día (depende del firmware)</item>
-        <item quantity="other">%1$d días (depende del firmware)</item>
-    </plurals>
 </resources>

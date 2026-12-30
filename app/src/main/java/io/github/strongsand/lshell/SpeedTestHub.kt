@@ -11,8 +11,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.heading
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
@@ -35,7 +33,6 @@ internal fun SpeedTestHubContent(state: ConnectionTestState, modifier: Modifier 
     onNormal: () -> Unit = {}, onExtreme: () -> Unit = {}, onHistory: () -> Unit = {}) {
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Text(stringResource(R.string.function_speed), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineMedium)
         if (state.active) TestActivityCard(state, onOpen =
             if (state.kind == ConnectionTestKind.NORMAL) onNormal else onExtreme)
         TestChoiceSurface(OrbitSymbols.Speed) { interaction ->
@@ -55,8 +52,9 @@ internal fun SpeedTestHubContent(state: ConnectionTestState, modifier: Modifier 
                 Text(stringResource(R.string.product_choose_rounds))
             }
         }
-        Surface(onClick = hapticClick(DashFeedback.NAVIGATION, onHistory),
-            modifier = Modifier.fillMaxWidth().heightIn(min = 64.dp),
+        val historyInteraction = rememberPressSource()
+        Surface(onClick = hapticClick(DashFeedback.NAVIGATION, onHistory), interactionSource = historyInteraction,
+            modifier = Modifier.fillMaxWidth().pressMotion(historyInteraction, .98f).heightIn(min = 64.dp),
             shape = DashDesign.section, color = MaterialTheme.colorScheme.surfaceContainerLow) {
             Row(Modifier.padding(horizontal = 18.dp, vertical = 14.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -72,17 +70,13 @@ internal fun SpeedTestHubContent(state: ConnectionTestState, modifier: Modifier 
 }
 
 @Composable
-internal fun TestResultsScreen(modifier: Modifier, onBack: () -> Unit, onExtremeArchive: () -> Unit) {
+internal fun TestResultsScreen(modifier: Modifier, onExtremeArchive: () -> Unit) {
     val context = LocalContext.current
     var tests by remember { mutableStateOf<List<RecordedTest>?>(null) }
     LaunchedEffect(Unit) { tests = withContext(Dispatchers.IO) {
         HistoryStore(context).use { TestHistory.between(it, 0, System.currentTimeMillis()) }.sortedByDescending { it.start }
     } }
     LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-        item("header") { Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = hapticClick(action = onBack)) { Icon(OrbitSymbols.ArrowBack, stringResource(R.string.antenna_back)) }
-            Text(stringResource(R.string.polish_test_history), style = MaterialTheme.typography.headlineSmall)
-        } }
         item("archive") { TextButton(onClick = hapticClick(action = onExtremeArchive)) { Text(stringResource(R.string.editorial_extreme_history)) } }
         if (tests == null) item("loading") { LinearProgressIndicator(Modifier.fillMaxWidth()) }
         else if (tests!!.isEmpty()) item("empty") {

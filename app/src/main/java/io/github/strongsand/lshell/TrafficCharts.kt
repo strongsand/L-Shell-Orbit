@@ -39,7 +39,14 @@ internal fun TrafficChart(data: TrafficView, metric: TrafficMetric, zone: String
     val series = data.series.getValue(metric)
     val grouped = remember(a) { TrafficSessionAnalyzer.groupedEvents(a.events, a.start, a.end) }
     val markers = remember(grouped) { grouped.map { it.start } }
-    MetricDetailChart(series, trafficMetricName(metric), trafficUnit(metric), zone, markers, initialSelectedTime) { selected, time, close ->
+    val highlights = remember(metric, data.bursts) {
+        if (metric == TrafficMetric.DOWNLOAD) data.bursts.map { MetricTimeViewport(it.start, it.end) }
+        else emptyList()
+    }
+    val highlight = if (highlights.isNotEmpty()) MetricChartHighlight(highlights,
+        stringResource(R.string.traffic_burst_heading), healthColors(HealthTone.CAUTION).foreground) else null
+    MetricDetailChart(series, trafficMetricName(metric), trafficUnit(metric), zone, markers, initialSelectedTime,
+        highlight = highlight) { selected, time, close ->
         val point = selected?.let { TrafficChartPresentation.exactPoint(a.points, it.time) }
         if (point != null) TrafficPointDetails(point, metric, zone,
             a.events.filter { point.time >= it.start && (point.time < it.end || point.time == it.start && it.start == it.end) }, onEvent, close)
@@ -140,46 +147,64 @@ internal fun TrafficSourceBadge(origin: TrafficOrigin) {
 }
 
 @Composable
-internal fun TrafficStats(s: TrafficSummary) {
-    val values = listOf(
+internal fun TrafficStats(s: TrafficSummary, title: String? = null) {
+    TrafficStatGrid(listOf(
         stringResource(R.string.traffic_mean) to trafficValue(s.mean,"Mbps"),
-        stringResource(R.string.traffic_median) to trafficValue(s.median,"Mbps"),
         stringResource(R.string.traffic_peak) to trafficValue(s.peak,"Mbps"),
+        stringResource(R.string.traffic_bytes) to (s.estimatedBytes?.let(::trafficBytes) ?: "—"),
+        stringResource(R.string.traffic_short_active) to trafficShortDuration(s.activeMs)), title)
+}
+
+@Composable
+internal fun TrafficMoreStats(s: TrafficSummary) {
+    TrafficStatRows(listOf(
+        stringResource(R.string.traffic_median) to trafficValue(s.median,"Mbps"),
         stringResource(R.string.traffic_short_sustained,"30\u00a0s") to trafficValue(s.sustained30s,"Mbps"),
         stringResource(R.string.traffic_short_sustained,"1\u00a0min") to trafficValue(s.sustained1m,"Mbps"),
-        stringResource(R.string.traffic_short_sustained,"5\u00a0min") to trafficValue(s.sustained5m,"Mbps"),
-        stringResource(R.string.traffic_bytes) to (s.estimatedBytes?.let(::trafficBytes) ?: "—"),
-        stringResource(R.string.traffic_short_active) to trafficShortDuration(s.activeMs))
-    TrafficStatGrid(values)
+        stringResource(R.string.traffic_short_sustained,"5\u00a0min") to trafficValue(s.sustained5m,"Mbps")))
 }
 
 @Composable
-internal fun TrafficPowerStats(series: MetricHistorySeries) {
+internal fun TrafficPowerStats(series: MetricHistorySeries, title: String? = null) {
+    val values = series.values
+    TrafficStatGrid(listOf(
+        stringResource(R.string.traffic_mean) to trafficValue(values.takeIf { it.isNotEmpty() }?.average(), "W"),
+        stringResource(R.string.traffic_peak) to trafficValue(values.maxOrNull(), "W")), title)
+}
+
+@Composable
+internal fun TrafficMorePowerStats(series: MetricHistorySeries) {
     val sorted = remember(series) { series.values.sorted() }
-    val values = listOf(
-        stringResource(R.string.traffic_mean) to trafficValue(sorted.takeIf { it.isNotEmpty() }?.average(), "W"),
+    TrafficStatRows(listOf(
         stringResource(R.string.traffic_median) to trafficValue(TrafficSessionAnalyzer.median(sorted), "W"),
-        stringResource(R.string.traffic_peak) to trafficValue(sorted.lastOrNull(), "W"),
-        stringResource(R.string.traffic_minimum) to trafficValue(sorted.firstOrNull { it > 0 }, "W"))
-    TrafficStatGrid(values)
+        stringResource(R.string.traffic_minimum) to trafficValue(sorted.firstOrNull { it > 0 }, "W")))
 }
 
 @Composable
-internal fun TrafficStatGrid(values: List<Pair<String,String>>) {
-    val fontScale = LocalDensity.current.fontScale
+internal fun TrafficStatGrid(values: List<Pair<String,String>>, title: String? = null) {
     Surface(Modifier.fillMaxWidth(), shape = DashDesign.section, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        BoxWithConstraints(Modifier.padding(12.dp)) {
-            val columns = if (HealthReportUiPolicy.twoColumns(maxWidth.value, fontScale, 300f)) 2 else 1
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                values.chunked(columns).forEach { group ->
-                    Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        group.forEach { (label,value) -> Column(Modifier.weight(1f).semantics(mergeDescendants = true) {},
-                            verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(label,style = MaterialTheme.typography.labelMedium,color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Text(value,style = MaterialTheme.typography.titleMedium)
-                        } }
-                        if (group.size < columns) Spacer(Modifier.weight(1f))
-                    }
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            if (title != null) Text(title, Modifier.semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+            TrafficStatRows(values)
+        }
+    }
+}
+
+/** Same grid without its own surface, for use inside a disclosure card. */
+@Composable
+internal fun TrafficStatRows(values: List<Pair<String,String>>, modifier: Modifier = Modifier) {
+    val fontScale = LocalDensity.current.fontScale
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+        val columns = if (HealthReportUiPolicy.twoColumns(maxWidth.value, fontScale, 300f)) 2 else 1
+        Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            values.chunked(columns).forEach { group ->
+                Row(Modifier.fillMaxWidth(),horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    group.forEach { (label,value) -> Column(Modifier.weight(1f).semantics(mergeDescendants = true) {},
+                        verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text(label,style = MaterialTheme.typography.labelMedium,color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(value,style = MaterialTheme.typography.titleMedium)
+                    } }
+                    if (group.size < columns) Spacer(Modifier.weight(1f))
                 }
             }
         }
@@ -190,34 +215,37 @@ internal fun TrafficStatGrid(values: List<Pair<String,String>>) {
 internal fun TrafficEventSection(a: TrafficAnalysis,zone: String?,onEvent: (TrafficEvent) -> Unit) {
     var expanded by rememberSaveable { mutableStateOf(false) }
     val grouped = remember(a) { TrafficSessionAnalyzer.groupedEvents(a.events,a.start,a.end).sortedByDescending { it.start } }
-    Surface(Modifier.fillMaxWidth(), shape = DashDesign.section, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-    Text(stringResource(R.string.traffic_events), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleMedium)
-    Text(stringResource(R.string.traffic_event_count,a.events.size),style = MaterialTheme.typography.labelMedium,
-        color = MaterialTheme.colorScheme.onSurfaceVariant)
-    val shown = if (expanded) grouped else grouped.take(3)
-    shown.forEach { event ->
-        Surface(onClick = hapticClick { onEvent(event) },color = MaterialTheme.colorScheme.surface,
-            shape = DashDesign.section,modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp)) {
-            Row(Modifier.padding(vertical = 10.dp,horizontal = 4.dp),horizontalArrangement = Arrangement.spacedBy(12.dp),
-                verticalAlignment = Alignment.CenterVertically) {
-                Text(trafficTime(event.start,zone),style = MaterialTheme.typography.labelMedium)
-                Text(trafficEventName(event),Modifier.weight(1f),style = MaterialTheme.typography.bodyMedium)
+    ReportDisclosure(stringResource(R.string.traffic_events), "traffic:events", summary = {
+        Text(if (a.events.isEmpty()) stringResource(R.string.traffic_no_events)
+            else stringResource(R.string.traffic_event_count,a.events.size),style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+        if (a.interruptionCount > 0) Text(stringResource(R.string.traffic_outages,a.interruptionCount,trafficShortDuration(a.downtimeMs)),
+            style = MaterialTheme.typography.bodyMedium)
+    }, content = if (grouped.isEmpty()) null else ({
+        @Composable fun row(event: TrafficEvent) {
+            val interaction = rememberPressSource()
+            Surface(onClick = hapticClick { onEvent(event) },interactionSource = interaction,color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                shape = DashDesign.section,modifier = Modifier.fillMaxWidth().pressMotion(interaction,.985f).heightIn(min = 48.dp)) {
+                Row(Modifier.padding(vertical = 12.dp,horizontal = 16.dp),horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    verticalAlignment = Alignment.CenterVertically) {
+                    Text(trafficTime(event.start,zone),style = MaterialTheme.typography.labelMedium)
+                    Text(trafficEventName(event),Modifier.weight(1f),style = MaterialTheme.typography.bodyMedium)
+                }
             }
         }
-    }
-    if (grouped.isEmpty()) Text(stringResource(R.string.traffic_no_events),style = MaterialTheme.typography.bodySmall)
-    if (grouped.size > 3) TextButton(onClick = hapticClick { expanded = !expanded }) {
-        Text(stringResource(if (expanded) R.string.traffic_show_less else R.string.traffic_see_all))
-    }
-    Text(stringResource(R.string.traffic_outages,a.interruptionCount,trafficShortDuration(a.downtimeMs)),
-        style = MaterialTheme.typography.bodySmall,color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Column {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) { grouped.take(3).forEach { row(it) } }
+            OrbitDisclosureBody(expanded, 12.dp) { grouped.drop(3).forEach { row(it) } }
         }
-    }
+        if (grouped.size > 3) TextButton(onClick = hapticClick { expanded = !expanded }) {
+            Text(stringResource(if (expanded) R.string.traffic_show_less else R.string.traffic_see_all))
+            OrbitChevron(expanded)
+        }
+    }))
 }
 
 @Composable
-internal fun TrafficTechnical(a: TrafficAnalysis,metrics: List<TrafficMetric>,power: MetricHistorySeries? = null) {
+internal fun TrafficTechnical(a: TrafficAnalysis,metrics: List<TrafficMetric>) {
     SectionHeading(stringResource(R.string.traffic_technical))
     Text(stringResource(R.string.traffic_samples,a.points.size,a.averageIntervalMs?.let { androidx.compose.ui.res.stringResource(R.string.editorial_seconds, trafficNumber(it / 1000)) } ?: androidx.compose.ui.res.stringResource(R.string.editorial_not_calculated)))
     Text(stringResource(R.string.traffic_gap_count,a.gaps.size))
@@ -229,11 +257,6 @@ internal fun TrafficTechnical(a: TrafficAnalysis,metrics: List<TrafficMetric>,po
         s.aboveThresholdMs.forEach { (threshold,duration) -> Text(stringResource(R.string.traffic_above,
             trafficNumber(threshold),trafficNumber(if (s.coveredMs > 0) duration * 100.0 / s.coveredMs else 0.0)),
             style = MaterialTheme.typography.bodySmall) }
-    }
-    power?.let { series ->
-        val minimum = series.values.filter { it > 0 }.minOrNull()
-        Text(stringResource(R.string.editorial_dish_power), style = MaterialTheme.typography.titleSmall)
-        InfoRow(stringResource(R.string.traffic_minimum), trafficValue(minimum, "W"))
     }
 }
 

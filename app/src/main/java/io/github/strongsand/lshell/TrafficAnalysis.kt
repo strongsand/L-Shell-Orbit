@@ -81,24 +81,26 @@ object TrafficSessionAnalyzer {
 
     /** Shared per-second, independent-metric normalization for charts and historical reports. */
     fun normalize(rows: List<HistoryEntry>): List<TrafficPoint> {
-        return rows.filter { it.kind in sampleKinds }.groupBy { it.timestamp / 1_000 }
-            .map { (second, group) ->
+        val seconds = rows.filter { it.kind in sampleKinds && NativeHistoryContinuity.observes(it) }
+            .groupBy { it.timestamp / 1_000 }.entries.sortedBy { it.key }
+        return seconds.mapIndexed { index, (second, group) ->
+                val following = seconds.getOrNull(index + 1)
                 // Prefer 1 Hz history over status polls; ties are deterministic and missing fields
                 // fall back independently. A second contributes only one value to each statistic.
-                val ordered = group.sortedWith(compareByDescending<HistoryEntry> {
-                    when (it.kind) { "terminal_history" -> 2; "beacon_history" -> 1; else -> 0 }
-                }.thenByDescending { it.timestamp })
+                val ordered = group.sortedWith(NativeHistoryContinuity.priority)
                 fun value(get: (HistoryEntry) -> Float, positive: Boolean = false, percent: Boolean = false): TrafficValue? {
-                    val row = ordered.firstOrNull { get(it).isFinite() &&
-                        (if (positive) get(it) > 0 else get(it) >= 0) && (!percent || get(it) <= 100) } ?: return null
+                    fun valid(row: HistoryEntry) = get(row).isFinite() &&
+                        (if (positive) get(row) > 0 else get(row) >= 0) && (!percent || get(row) <= 100)
+                    val row = ordered.firstOrNull(::valid) ?: return null
                     return TrafficValue(get(row).toDouble(),
                         if (row.source == BeaconSampleSource.BEACON) TrafficOrigin.BEACON else TrafficOrigin.LOCAL_PHONE,
-                        when (row.kind) { "terminal_history" -> 1_000; "beacon_history" -> 5_000; else -> 2_000 })
+                        NativeHistoryContinuity.support(row, second * 1_000, following?.key?.times(1_000),
+                            following?.value, ::valid))
                 }
                 TrafficPoint(second * 1_000, value({ it.downloadMbps }), value({ it.uploadMbps }),
                     value({ it.latencyMs }, positive = true), value({ it.dropPercent }, percent = true),
                     value({ it.powerWatts ?: Float.NaN }))
-            }.sortedBy { it.time }
+            }
     }
 
     fun segments(points: List<TrafficPoint>, metric: TrafficMetric, start: Long, end: Long): List<TrafficSegment> = buildList {

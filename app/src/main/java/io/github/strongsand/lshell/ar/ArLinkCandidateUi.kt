@@ -28,7 +28,13 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.strongsand.lshell.DashDesign
+import io.github.strongsand.lshell.DashFeedback
 import io.github.strongsand.lshell.LocalOrbitMotion
+import io.github.strongsand.lshell.OrbitActionButton
+import io.github.strongsand.lshell.OrbitActionStyle
+import io.github.strongsand.lshell.OrbitFilterChip
+import io.github.strongsand.lshell.hapticClick
 import io.github.strongsand.lshell.R
 import kotlin.math.hypot
 
@@ -36,42 +42,55 @@ import kotlin.math.hypot
 @Composable
 internal fun ArVisualControls(names: Boolean, trails: Boolean, reduced: Boolean,
     onNames: () -> Unit, onTrails: () -> Unit, onReduced: () -> Unit) {
-    FlowRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-        FilterChip(names, onNames, label = { Text(stringResource(R.string.ar_link_names)) })
-        if (io.github.strongsand.lshell.CandidatePublicationPolicy.ESTIMATED_AR_LINK)
-            FilterChip(trails, onTrails, label = { Text(stringResource(R.string.ar_link_trails)) })
-        FilterChip(reduced, onReduced, label = { Text(stringResource(R.string.ar_link_reduce_effects)) })
+    FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OrbitFilterChip(names, hapticClick(if (names) DashFeedback.TOGGLE_OFF else DashFeedback.TOGGLE_ON, onNames),
+            label = { Text(stringResource(R.string.ar_link_names)) })
+        OrbitFilterChip(trails, hapticClick(if (trails) DashFeedback.TOGGLE_OFF else DashFeedback.TOGGLE_ON, onTrails),
+            label = { Text(stringResource(R.string.ar_link_trails)) })
+        OrbitFilterChip(reduced, hapticClick(if (reduced) DashFeedback.TOGGLE_OFF else DashFeedback.TOGGLE_ON, onReduced),
+            label = { Text(stringResource(R.string.ar_link_reduce_effects)) })
     }
 }
 
 @Composable
 internal fun ArSatelliteDetails(satellite: SateliteRA, candidate: ArLinkCandidate?, onDismiss: () -> Unit) {
-    AlertDialog(onDismissRequest = onDismiss, title = { Text(satellite.nome) }, text = {
+    val colors = MaterialTheme.colorScheme
+    AlertDialog(onDismissRequest = onDismiss, shape = DashDesign.hero, containerColor = colors.surfaceContainerHigh,
+        title = { Text(satellite.nome) }, text = {
         Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Text(stringResource(R.string.ar_link_identity, satellite.catalogNumber ?: stringResource(R.string.ar_link_unknown)))
             Text(generationLabel(satellite.classification.generation))
             Text(stringResource(R.string.ar_link_angles, satellite.azimute.toInt(), satellite.elevacao.toInt()))
-            if (candidate != null) Text(stringResource(R.string.ar_link_primary))
+            if (candidate != null) {
+                Surface(shape = DashDesign.pill, color = colors.tertiaryContainer, contentColor = colors.onTertiaryContainer) {
+                    Text(stringResource(R.string.ar_link_primary), Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                        style = MaterialTheme.typography.labelLarge)
+                }
+            }
         }
-    }, confirmButton = { TextButton(onClick = onDismiss) { Text(stringResource(android.R.string.ok)) } })
+    }, confirmButton = {
+        OrbitActionButton(hapticClick(action = onDismiss), style = OrbitActionStyle.SECONDARY) {
+            Text(stringResource(android.R.string.ok))
+        }
+    })
 }
 
 /** Transparent tap observer. A missed marker does not consume gestures used for calibration. */
 @Composable
-internal fun ArSatelliteTapLayer(satellites: List<SateliteRA>, azimuth: Float, elevation: Float, roll: Float,
+internal fun ArSatelliteTapLayer(satellites: List<SateliteRA>, pose: () -> ArCameraPose,
     onSelect: (String) -> Unit) {
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     val radius = with(LocalDensity.current) { 24.dp.toPx() }
     val latestSatellites by rememberUpdatedState(satellites)
-    val latestPose by rememberUpdatedState(Triple(azimuth, elevation, roll))
+    val latestPose by rememberUpdatedState(pose)
     val select by rememberUpdatedState(onSelect)
     Box(Modifier.fillMaxSize().onSizeChanged { viewport = it }.pointerInput(radius) {
         awaitEachGesture {
             val down = awaitFirstDown(requireUnconsumed = false)
-            val pose = latestPose
+            val aim = latestPose()
             val hit = latestSatellites.mapNotNull { sat ->
-                projectArSatellite(viewport.width.toFloat(), viewport.height.toFloat(), pose.first, pose.second,
-                    pose.third, sat.azimute, sat.elevacao)?.let { point ->
+                projectArSatellite(viewport.width.toFloat(), viewport.height.toFloat(), aim.azimuth, aim.elevation,
+                    aim.roll, sat.azimute, sat.elevacao)?.let { point ->
                     sat.orbitKey to hypot(point.x - down.position.x, point.y - down.position.y)
                 }
             }.minByOrNull { it.second }?.takeIf { it.second <= radius }?.first
@@ -87,10 +106,10 @@ internal fun ArSatelliteTapLayer(satellites: List<SateliteRA>, azimuth: Float, e
 
 private data class ArCandidateDrawing(val center: Offset, val strength: Float, val trail: Path, val rank: Int)
 
-/** One small drawing layer owns the pulse; no orbital calculation or parent recomposition per pulse frame. */
+/** One small drawing layer owns the pulse and follows [pose] while drawing; no orbital calculation or parent recomposition per pulse frame. */
 @Composable
 internal fun ArCandidateOverlay(
-    estimate: ArLinkEstimate, displayedKeys: Set<String>, azimuth: Float, elevation: Float, roll: Float,
+    estimate: ArLinkEstimate, displayedKeys: Set<String>, pose: () -> ArCameraPose,
     names: Boolean, trails: Boolean, reducedEffects: Boolean, active: Boolean
 ) {
     var viewport by remember { mutableStateOf(IntSize.Zero) }
@@ -109,7 +128,9 @@ internal fun ArCandidateOverlay(
             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,
             constraints = androidx.compose.ui.unit.Constraints(maxWidth = (viewport.width - with(density) { 24.dp.roundToPx() }).coerceAtLeast(1)))
     }
-    val drawings = remember(estimate, displayedKeys, viewport, azimuth, elevation, roll, trails) {
+    val latestPose by rememberUpdatedState(pose)
+    val drawings = remember(estimate, displayedKeys, trails) { derivedStateOf {
+        val (azimuth, elevation, roll) = latestPose()
         estimate.candidates.mapIndexedNotNull { index, candidate ->
             val sat = candidate.satellite
             if (sat.orbitKey !in displayedKeys) return@mapIndexedNotNull null
@@ -132,13 +153,14 @@ internal fun ArCandidateOverlay(
             }
             ArCandidateDrawing(Offset(point.x, point.y), strength, path, index)
         }
-    }
-    val animate = candidatePulseEnabled(LocalOrbitMotion.current, reducedEffects, active, drawings.isNotEmpty())
+    } }
+    val visible by remember(drawings) { derivedStateOf { drawings.value.isNotEmpty() } }
+    val animate = candidatePulseEnabled(LocalOrbitMotion.current, reducedEffects, active, visible)
     val pulse: State<Float> = if (animate) rememberInfiniteTransition(label = "estimated candidate aura").animateFloat(
         0f, 1f, infiniteRepeatable(tween(1800, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "candidate pulse")
         else rememberUpdatedState(.35f)
     Canvas(Modifier.fillMaxSize().onSizeChanged { viewport = it }.clearAndSetSemantics {}) {
-        drawings.forEach { marker ->
+        drawings.value.forEach { marker ->
             val phase = pulse.value
             val radius = (24f + phase * 7f).dp.toPx()
             if (trails) drawPath(marker.trail, color.copy(alpha = .48f * marker.strength), style = Stroke(1.5.dp.toPx()))

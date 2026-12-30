@@ -64,6 +64,11 @@ internal fun OrbitSettingsScreen(modifier: Modifier = Modifier,onBack: () -> Uni
         reportMinute = DailyReportPreferences.minute(context); reportNotify = DailyReportPreferences.notify(context)
         keepReports = DailyReportPreferences.keepHistory(context); retention = DailyReportPreferences.retention(context)
     }
+    DisposableEffect(context) {
+        val stopObserving = MonitorPreferences.observeEnabled(context) { monitoring = it }
+        monitoring = MonitorPreferences.enabled(context)
+        onDispose(stopObserving)
+    }
     LaunchedEffect(monitoring) {
         while (monitoring) {
             lastSuccess = MonitorPreferences.lastSuccess(context)
@@ -92,7 +97,7 @@ internal fun OrbitSettingsScreen(modifier: Modifier = Modifier,onBack: () -> Uni
         item(key = "header") {
             Row(Modifier.padding(bottom = 8.dp), verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                FilledTonalIconButton(onClick = hapticClick(action = onBack), modifier = Modifier.size(48.dp)) {
+                IconButton(onClick = hapticClick(action = onBack)) {
                     Icon(OrbitSymbols.ArrowBack,stringResource(R.string.traffic_back))
                 }
                 Text(stringResource(R.string.settings_title),Modifier.weight(1f)
@@ -140,6 +145,7 @@ internal fun OrbitSettingsScreen(modifier: Modifier = Modifier,onBack: () -> Uni
                 monitorError?.let { SettingsMessage(stringResource(R.string.settings_last_error,it)) }
             }
         }
+        item(key = "antennas") { AntennaSettings() }
         item(key = "reports") {
             SettingsSection(stringResource(R.string.settings_reports), OrbitSymbols.Assessment) {
                 SettingsSwitchRow(stringResource(R.string.settings_daily),reportEnabled) { enabled ->

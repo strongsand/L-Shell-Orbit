@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.provider.DocumentsContract
+import androidx.work.BackoffPolicy
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
 import androidx.work.OneTimeWorkRequestBuilder
@@ -19,6 +20,7 @@ import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.time.Instant
 import java.time.ZoneId
+import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
 enum class ReportExportFormat { JSON, CSV, BOTH }
@@ -44,13 +46,14 @@ class ReportArchivePreferences(context: Context) {
 }
 
 object ReportArchiveSchedule {
-    fun enqueue(context: Context, end: Long) {
+    fun enqueue(context: Context, end: Long, dishId: String?) {
         val prefs = ReportArchivePreferences(context)
         if (!prefs.automatic || prefs.tree == null) return
         val request = OneTimeWorkRequestBuilder<ReportArchiveWorker>()
-            .setInputData(workDataOf("report_end" to end)).build()
+            .setInputData(workDataOf("report_end" to end, "report_dish" to dishId))
+            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, 5, TimeUnit.MINUTES).build()
         // Regeneration supersedes an older export; filenames remain deterministic.
-        WorkManager.getInstance(context).enqueueUniqueWork("report_archive_$end", ExistingWorkPolicy.REPLACE, request)
+        WorkManager.getInstance(context).enqueueUniqueWork("report_archive_${reportFileName(end, dishId).removePrefix("report_")}", ExistingWorkPolicy.REPLACE, request)
     }
 }
 
@@ -58,19 +61,29 @@ class ReportArchiveWorker(context: Context, parameters: WorkerParameters) : Coro
     override suspend fun doWork(): Result {
         val prefs = ReportArchivePreferences(applicationContext)
         if (!prefs.automatic) return Result.success()
-        val report = DailyReportStore(applicationContext).get(inputData.getLong("report_end", 0))
+        val report = DailyReportStore(applicationContext).get(inputData.getLong("report_end", 0),
+            inputData.getString("report_dish"))
             ?: return Result.success()
         return try {
             ReportArchive.export(applicationContext, report)
             Result.success()
         } catch (cancelled: CancellationException) {
             throw cancelled
-        } catch (_: Exception) {
-            prefs.failed()
-            Result.failure() // Never retry a revoked permission in a loop.
+        } catch (e: Exception) {
+            if (archiveMayRetry(e, runAttemptCount)) Result.retry()
+            else { prefs.failed(); Result.failure() }
         }
     }
 }
+
+/** Only the user can fix this: no folder, a revoked permission or a name already taken. */
+internal class ArchiveBlockedException(message: String) : IllegalArgumentException(message)
+
+private const val ARCHIVE_RETRIES = 4
+
+/** A memory card, cloud folder or full disk may recover; a revoked permission is never retried in a loop. */
+internal fun archiveMayRetry(failure: Exception, attempt: Int): Boolean =
+    failure !is ArchiveBlockedException && failure !is SecurityException && attempt < ARCHIVE_RETRIES
 
 /** SAF operations are confined to a user-granted tree. The internal DB stays authoritative. */
 object ReportArchive {
@@ -92,10 +105,9 @@ object ReportArchive {
     }
 
     private fun root(context: Context): Uri {
-        val uri = ReportArchivePreferences(context).tree ?: error("No archive folder selected.")
-        require(context.contentResolver.persistedUriPermissions.any { it.uri == uri && it.isWritePermission }) {
-            "Archive permission was revoked."
-        }
+        val uri = ReportArchivePreferences(context).tree ?: throw ArchiveBlockedException("No archive folder selected.")
+        if (context.contentResolver.persistedUriPermissions.none { it.uri == uri && it.isWritePermission })
+            throw ArchiveBlockedException("Archive permission was revoked.")
         return DocumentsContract.buildDocumentUriUsingTree(uri, DocumentsContract.getTreeDocumentId(uri))
     }
 
@@ -106,7 +118,8 @@ object ReportArchive {
             DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE),
             null, null, null)?.use { cursor ->
             while (cursor.moveToNext()) if (cursor.getString(1) == name) {
-                require(cursor.getString(2) == mime) { "Archive filename conflicts with another document." }
+                if (cursor.getString(2) != mime)
+                    throw ArchiveBlockedException("Archive filename conflicts with another document.")
                 return DocumentsContract.buildDocumentUriUsingTree(parent, cursor.getString(0))
             }
         } ?: error("Archive folder unavailable.")
@@ -167,7 +180,7 @@ object ReportArchive {
                     it.write(content.toByteArray(Charsets.UTF_8))
                 } ?: error("Cannot write archive document.")
             }
-            val prefix = "report_${report.end}"
+            val prefix = reportFileName(report.end, report.dishId)
             if (preferences.format != ReportExportFormat.CSV) write("$prefix.json", "application/json", report.toJson().toString(2))
             if (preferences.format != ReportExportFormat.JSON) write("$prefix.csv", "text/csv", reportCsv(report))
             val charts = listOf(report.latencyChart, report.lossChart, report.obstructionChart, report.trafficChart)
@@ -206,8 +219,13 @@ internal fun csvCell(value: String): String = "\"" + value.replace("\"", "\"\"")
 /** Open tabular format. Empty numeric cells represent missing data; genuine zero remains zero. */
 internal fun reportCsv(report: DailyReport): String = buildString {
     append("metric,interval_start_ms,interval_end_exclusive_ms,value,sample_count,local_count,beacon_count,source\r\n")
-    listOf("latency_ms" to report.latencyChart, "loss_percent" to report.lossChart,
-        "obstruction_percent" to report.obstructionChart, "download_mbps" to report.trafficChart).forEach { (metric, buckets) ->
+    val dishCharts = report.dishTelemetry?.let {
+        listOf("dish_snr_db_clipped" to it.snr, "battery_charge_percent" to it.batteryCharge,
+            "battery_temperature_c" to it.batteryTemperature, "battery_charging_sample_percent" to it.batteryCharging,
+            "internal_consumption_watts" to it.consumption)
+    }.orEmpty()
+    (listOf("latency_ms" to report.latencyChart, "loss_percent" to report.lossChart,
+        "obstruction_percent" to report.obstructionChart, "download_mbps" to report.trafficChart) + dishCharts).forEach { (metric, buckets) ->
         buckets.forEach { b ->
             val source = when (b.origin) {
                 ReportBucketOrigin.LOCAL -> "LOCAL_PHONE"

@@ -78,6 +78,9 @@ internal object ArLinkCandidatePolicy {
     const val MAX_FORECASTS = 6
     private const val DAY_MS = 86_400_000L
 
+    fun usableEpoch(epochMs: Long, nowMs: Long): Boolean =
+        epochMs > 0L && nowMs - epochMs in -6 * 3_600_000L..7 * DAY_MS
+
     fun inputStatus(input: ArLinkInputs): ArCandidateStatus? = when {
         !input.liveDish || input.dishAgeMs !in 0L..15_000L -> ArCandidateStatus.NO_LIVE_DISH
         input.dishAzimuth?.isFinite() != true || input.dishAzimuth !in 0f..360f ||
@@ -95,7 +98,7 @@ internal object ArLinkCandidatePolicy {
         val el = input.dishElevation!!
         return satellites.asSequence().filter { sat ->
             val epoch = sat.orbitEpochMs
-            epoch != null && epoch > 0L && nowMs - epoch in -6 * 3_600_000L..7 * DAY_MS &&
+            epoch != null && usableEpoch(epoch, nowMs) &&
                 isInCandidateRegion(sat.azimute, sat.elevacao, az, el)
         }.distinctBy { it.orbitKey }.map { sat ->
             val separation = angularSeparationDegrees(sat.azimute, sat.elevacao, az, el)

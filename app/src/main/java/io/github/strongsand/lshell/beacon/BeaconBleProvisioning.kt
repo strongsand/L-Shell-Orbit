@@ -45,6 +45,10 @@ interface BeaconBleProvisioning {
     fun close()
 }
 
+/**
+ * Setup state has no locks because it belongs to the main thread alone: the repository, the handler,
+ * the bond receiver and, through the handler given to connectGatt, every GATT callback run there.
+ */
 @SuppressLint("MissingPermission")
 class AndroidBeaconBleProvisioning(context: Context) : BeaconBleProvisioning {
     private val app = context.applicationContext
@@ -124,15 +128,16 @@ class AndroidBeaconBleProvisioning(context: Context) : BeaconBleProvisioning {
             close()
             return@callbackFlow
         }
-        val scanner = adapter?.bluetoothLeScanner
-        if (scanner == null || adapter?.isEnabled != true) {
+        // Turning Bluetooth off at this moment can make any of these calls throw.
+        val scanner = runCatching { adapter?.takeIf { it.isEnabled }?.bluetoothLeScanner }.getOrNull()
+        if (scanner == null) {
             trySend(Result.failure(IllegalStateException("Bluetooth unavailable")))
             close()
             return@callbackFlow
         }
         val callback = object : ScanCallback() {
             override fun onScanResult(callbackType: Int, result: ScanResult) {
-                val name = result.scanRecord?.deviceName ?: result.device.name ?: return
+                val name = result.scanRecord?.deviceName ?: runCatching { result.device.name }.getOrNull() ?: return
                 if (!name.startsWith("L-Shell Beacon")) return
                 val shortId = name.substringAfterLast(' ', "unknown")
                 discoveredDevices[result.device.address] = result.device
@@ -157,8 +162,9 @@ class AndroidBeaconBleProvisioning(context: Context) : BeaconBleProvisioning {
             scanner.startScan(listOf(filter), ScanSettings.Builder()
                 .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY).build(), callback)
         } catch (error: RuntimeException) {
+            // The failure is a value for the screen; closing with it would throw in every collector.
             trySend(Result.failure(error))
-            close(error)
+            close()
         }
         awaitClose { runCatching { scanner.stopScan(callback) } }
     }
@@ -191,7 +197,7 @@ class AndroidBeaconBleProvisioning(context: Context) : BeaconBleProvisioning {
 
     private val callback = object : BluetoothGattCallback() {
         override fun onConnectionStateChange(gatt: BluetoothGatt, status: Int, newState: Int) {
-            if (this@AndroidBeaconBleProvisioning.gatt !== gatt) return
+            if (stale(gatt)) return
             Log.i(TAG, "GATT_CONNECTION_STATE status=$status newState=$newState")
             Log.i(TAG, "GATT_STATUS=$status")
             if (status == BluetoothGatt.GATT_SUCCESS && newState == BluetoothProfile.STATE_CONNECTED) {
@@ -228,7 +234,11 @@ class AndroidBeaconBleProvisioning(context: Context) : BeaconBleProvisioning {
             }
         }
 
+        /** A callback already queued when the connection was replaced must not touch the new one. */
+        private fun stale(gatt: BluetoothGatt) = this@AndroidBeaconBleProvisioning.gatt !== gatt
+
         override fun onServicesDiscovered(gatt: BluetoothGatt, status: Int) {
+            if (stale(gatt)) return
             cancelServicesDiscoveryCallbacks()
             Log.i(TAG, "GATT_STATUS=$status")
             if (status != BluetoothGatt.GATT_SUCCESS) {
@@ -252,6 +262,7 @@ class AndroidBeaconBleProvisioning(context: Context) : BeaconBleProvisioning {
             value: ByteArray,
             status: Int
         ) {
+            if (stale(gatt)) return
             Log.i(TAG, "GATT_STATUS=$status")
             if (status == BluetoothGatt.GATT_SUCCESS && characteristic.uuid == INFO_UUID) {
                 val text = value.toString(StandardCharsets.UTF_8)
@@ -280,13 +291,15 @@ class AndroidBeaconBleProvisioning(context: Context) : BeaconBleProvisioning {
             gatt: BluetoothGatt,
             characteristic: BluetoothGattCharacteristic,
             value: ByteArray
-        ) = handleNotification(characteristic.uuid, value)
+        ) { if (!stale(gatt)) handleNotification(characteristic.uuid, value) }
 
         @Deprecated("Legacy callback retained for Android 8–12")
-        override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) =
-            handleNotification(characteristic.uuid, characteristic.value ?: byteArrayOf())
+        override fun onCharacteristicChanged(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic) {
+            if (!stale(gatt)) handleNotification(characteristic.uuid, characteristic.value ?: byteArrayOf())
+        }
 
         override fun onCharacteristicWrite(gatt: BluetoothGatt, characteristic: BluetoothGattCharacteristic, status: Int) {
+            if (stale(gatt)) return
             Log.i(TAG, "GATT_STATUS=$status")
             activeWriteValue?.fill(0)
             activeWriteValue = null
@@ -299,6 +312,7 @@ class AndroidBeaconBleProvisioning(context: Context) : BeaconBleProvisioning {
         }
 
         override fun onDescriptorWrite(gatt: BluetoothGatt, descriptor: BluetoothGattDescriptor, status: Int) {
+            if (stale(gatt)) return
             Log.i(TAG, "GATT_STATUS=$status")
             descriptorWriting = false
             if (status != BluetoothGatt.GATT_SUCCESS) {
@@ -513,7 +527,8 @@ class AndroidBeaconBleProvisioning(context: Context) : BeaconBleProvisioning {
         if (gattStarted || terminalSecurityError) return
         gattStarted = true
         Log.i(TAG, "CONNECT_GATT_START")
-        gatt = device.connectGatt(app, false, callback, BluetoothDevice.TRANSPORT_LE)
+        gatt = device.connectGatt(app, false, callback, BluetoothDevice.TRANSPORT_LE,
+            BluetoothDevice.PHY_LE_1M_MASK, mainHandler)
         Log.i(TAG, "CONNECT_GATT_RETURNED")
         if (gatt == null) {
             gattStarted = false

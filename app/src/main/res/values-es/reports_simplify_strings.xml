@@ -10,12 +10,11 @@
     <string name="reports_other_tests">Otras pruebas disponibles en los detalles</string>
     <string name="reports_completed_tests">Completadas: %1$d</string>
     <string name="reports_data_export">Datos y exportación</string>
-    <string name="reports_select_folder">Elige una carpeta en Ajustes → Datos y exportación.</string>
+    <string name="reports_select_folder">Elige la carpeta donde guardar los informes.</string>
     <string name="reports_generated_late">Generado con %1$s de retraso</string>
     <string name="reports_access_interruptions">Interrupciones de acceso</string>
     <string name="reports_no_interruptions">Ninguna interrupción observada</string>
     <string name="reports_event_count">Eventos: %1$d</string>
-    <string name="reports_longest_at">Interrupción más larga: %1$s a las %2$s</string>
     <string name="reports_start">Inicio</string>
     <string name="reports_end">Fin</string>
     <string name="reports_observed_until">Observado hasta</string>

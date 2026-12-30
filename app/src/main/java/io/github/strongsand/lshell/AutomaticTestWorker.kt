@@ -33,8 +33,9 @@ internal object AutomaticTestSchedule {
         val preferences = AutomaticTestPreferences(context)
         val s = preferences.settings()
         preferences.ensureScheduledAnchor(System.currentTimeMillis())
-        val state = ConnectionTestController.get(context).state.value
-        preferences.reconcile(state)
+        val controller = ConnectionTestController.get(context)
+        controller.ensureRestored() // Reconciling against a state not read yet would mark a finished test as interrupted.
+        preferences.reconcile(controller.state.value)
         val work = WorkManager.getInstance(context)
         if (replace) preferences.invalidateSchedule()
         work.cancelUniqueWork(LEGACY)
@@ -285,6 +286,10 @@ class AutomaticTestWorker(context: Context, parameters: WorkerParameters) : Coro
 /** Wall-clock changes rebuild only pending work; WorkManager itself persists/reloads work after reboot. */
 class AutomaticTestRescheduleReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent?) {
-        AutomaticTestSchedule.configure(context, replace = true)
+        val app = context.applicationContext
+        val pending = goAsync()
+        CoroutineScope(Dispatchers.IO).launch {
+            try { AutomaticTestSchedule.configure(app, replace = true) } finally { pending.finish() }
+        }
     }
 }

@@ -9,7 +9,6 @@ L-Shell Orbit is an open-source Android app for monitoring and diagnosing Starli
 ## Features
 
 - Local terminal and router status through the equipment's gRPC interface
-- PoE input voltage reported by compatible routers, shown only for a fresh reading associated with the current terminal
 - Connection, latency, traffic, obstruction, alert, and power history
 - Local reports, notifications, diagnostics, and supported equipment controls
 - Normal and extreme speed tests, optional scheduled times and smart tests during idle periods
@@ -18,7 +17,6 @@ L-Shell Orbit is an open-source Android app for monitoring and diagnosing Starli
 - Home screen widgets, Material 3 dynamic color and a true-black AMOLED mode
 - Operation on AOSP based devices without Google apps
 - Optional L-Shell Beacon support for protected provisioning and local history retention while the phone is away
-- Optional Power Monitor for electrical readings received over compatible Beacon HTTP, with explicit simulated-data labels and session charts
 
 Feature availability depends on the terminal, router model, firmware, network topology, and fields exposed by the local interface.
 
@@ -26,20 +24,14 @@ Feature availability depends on the terminal, router model, firmware, network to
 
 - Android 8.0 (API 26) or newer
 - A supported Starlink terminal reachable on the local network, normally at `192.168.100.1:9200`
-- Android SDK Platform 37.0 (`platforms;android-37.0`) and JDK 17 to build Orbit
+- Android SDK Platform 37 and JDK 17 to build Orbit (the separate Beacon host compiles against Platform 35)
 - Camera, location, and device sensors for the corresponding AR functions
 
 The app does not require a Starlink account. Router features also require the supported local router endpoint to be reachable.
 
 The maintainer has reported on-device testing with a Nothing Phone (1) and real Starlink equipment in earlier development builds. The terminal/router model and firmware have not been recorded as a verified compatibility matrix. Physical smoke testing of this exact beta remains pending. Router monitoring and router speed tests depend on a compatible router at `192.168.1.1:9000`; third-party routers and bypass mode may not expose these functions.
 
-The candidate `0.2.0-beta.3` (code `7`) adds a black-and-white AMOLED option and
-identified live PoP latency during normal tests. Router PoE input voltage on
-compatible equipment remains available. See the [changelog](CHANGELOG.md) for
-changes and known limitations, and [Android build notes](docs/ANDROID-BUILD.md)
-for the SDK 37.0 configuration. This candidate is not yet published.
-The separate Android Beacon Host and experimental firmware/relay are not included.
-AR satellite positions are predictions, not identification of the active link.
+The beta prepared in this worktree is `0.2.0-beta.1` (code `4`). See the [changelog](CHANGELOG.md) and [installation and release notes](docs/releases/v0.2.0-beta.1.md). This experimental line is separate from stable `0.1.2-beta`.
 
 ## L-Shell Beacon
 
@@ -65,10 +57,7 @@ See [PRIVACY.md](PRIVACY.md) for the data-flow and permission details.
 
 ## Build from source
 
-Install Android SDK Platform 37 and JDK 17, then open a terminal in the
-source root. The Gradle Wrapper selects the expected Gradle distribution. The project
-includes `app`, `dishyCore` and `beaconProtocol`; the separate Android
-Beacon Host is not part of its settings or output.
+Install Android SDK Platforms 37 and 35 and JDK 17 or 21, then clone the repository and open a terminal in its root directory. The Gradle Wrapper downloads and selects the expected Gradle distribution.
 
 On Linux or macOS:
 
@@ -92,9 +81,15 @@ Release signing is intentionally not configured in source control. Create and pr
 
 Protocol Buffer and gRPC bindings are generated once in `:dishyCore` during the normal Gradle build from `dishyCore/src/main/proto/device.proto`; generated bindings do not need to be committed. The schema's documented provenance and community references are described in [docs/DEVICE_PROTO_PROVENANCE.md](docs/DEVICE_PROTO_PROVENANCE.md).
 
+The experimental next-release worktree also includes `:beaconHost`, an independent
+Android application named **L-Shell Beacon** (`io.github.strongsand.lshell.beaconhost`).
+Phase 2 records local Dishy telemetry on a dedicated phone and adds local NSD
+discovery, private QR pairing and authenticated incremental synchronization with Orbit. See [Android Beacon host](docs/ANDROID-BEACON-HOST.md) for the separate
+APK build, storage/lifecycle design and required device tests.
+
 ## Screenshots
 
-Five public phone screenshots are included under `fastlane/metadata/android/pt-BR/images/phoneScreenshots/`. The capture list and privacy checks are documented in [fastlane/metadata/android/SCREENSHOTS.md](fastlane/metadata/android/SCREENSHOTS.md).
+Seven public phone screenshots are included under `fastlane/metadata/android/pt-BR/images/phoneScreenshots/`. The capture list and privacy checks are documented in [fastlane/metadata/android/SCREENSHOTS.md](fastlane/metadata/android/SCREENSHOTS.md).
 
 The interface includes Brazilian Portuguese, English and Spanish resources, including notifications, widgets and accessibility labels. Technical messages supplied by equipment may retain their original wording.
 
@@ -116,9 +111,9 @@ Before opening a change, keep the application functional without Google Play Ser
 
 The local gRPC work used [sparky8512/starlink-grpc-tools](https://github.com/sparky8512/starlink-grpc-tools), released under The Unlicense, as a community reference. This attribution does not claim that its source code was copied into L-Shell Orbit.
 
-See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+See [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md). The current F-Droid readiness review is in [docs/F-DROID-AUDIT.md](docs/F-DROID-AUDIT.md).
 
-Additional public documentation includes [Beacon Protocol v1](docs/BEACON_PROTOCOL.md), [device.proto provenance](docs/DEVICE_PROTO_PROVENANCE.md), [backup and restore](docs/BACKUP-RESTORE.md), and [widgets](docs/WIDGETS.md).
+Additional public documentation includes [Beacon Protocol v1](docs/BEACON_PROTOCOL.md), [device.proto provenance](docs/DEVICE_PROTO_PROVENANCE.md), and the [first release checklist](docs/RELEASE-CHECKLIST.md).
 
 ## License
 

@@ -33,10 +33,12 @@ and 26 V3 exact International Designators: **12,623 identities**. 10,834 NORAD I
 cross-checked between each index satellite link and the matching CelesTrak GP
 record. Identity matching does not use the OMM object name to infer generation.
 
-The asset contains a reviewed subset derived from saved public index and orbital
-records, including the 26 explicitly reviewed V3 identities. No catalog-generation
-tool is included in this source distribution. Future refreshes must retain those
-identities and reject conflicting designators rather than guessing generations.
+`tools/update_satellite_generation_catalog.py` deterministically rebuilds the
+older four families from saved public index HTML and CelesTrak GP JSON. The 26
+reviewed V3 identities were appended to the asset from GCAT; rerunning this tool
+alone will not retain that addition. It performs no network
+requests. Review the source snapshot/section meanings before each refresh; the
+script deliberately fails on missing families or conflicting designators.
 Preserve source links, attribution and review date in the asset. This is a
 transformed subset of public catalog facts, not a complete/fresh orbital feed.
 McDowell's constellation data page declares CC-BY without specifying a version:

@@ -8,6 +8,14 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class RichHomePresentationTest {
+    @Test fun dishPreviewMatchesOnlyTheKnownStandardRev4Panel() {
+        assertEquals(R.drawable.dish_rev4_preview, HomePresentation.dishPreview("rev4_panda_prod1"))
+        assertEquals(R.drawable.dish_rev4_preview, HomePresentation.dishPreview(" REV4_CATAPULT_PROD1 "))
+        for (revision in listOf("", "rev4_hp_prod1", "rev4_unknown", "mini2_prod1")) {
+            assertNull(HomePresentation.dishPreview(revision))
+        }
+    }
+
     @Test fun insufficientReportShowsCoverageEvenWithPerfectObservedAvailability() {
         assertFalse(HomePresentation.showAvailability(HealthGrade.INSUFFICIENT, HealthConfidence.HIGH, 100.0))
     }

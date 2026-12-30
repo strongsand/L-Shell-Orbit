@@ -36,7 +36,7 @@ import kotlinx.coroutines.delay
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-internal fun AutomaticTestsScreen(smart: Boolean, modifier: Modifier = Modifier, onBack: () -> Unit) {
+internal fun AutomaticTestsScreen(smart: Boolean, modifier: Modifier = Modifier) {
     val context = LocalContext.current
     val preferences = remember(context) { AutomaticTestPreferences(context) }
     var settings by remember { mutableStateOf(preferences.settings()) }
@@ -105,7 +105,7 @@ internal fun AutomaticTestsScreen(smart: Boolean, modifier: Modifier = Modifier,
     AutomaticTestsContent(smart, settings, used, if (smart) smartUsed else if (ledger.day >= day) ledger.scheduledAttempts else 0,
         status, next,
         AutomaticTestPolicy.nextScheduled(settings, ledger, now).key, day, outcome, lastTest,
-        notificationsEnabled, modifier, onBack,
+        notificationsEnabled, modifier,
         onEnabled = { checked ->
             if (!checked) persist(if (smart) settings.copy(smart = false) else settings.copy(scheduled = false))
             else if (Build.VERSION.SDK_INT >= 33 && ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED)
@@ -162,7 +162,7 @@ internal fun AutomaticTestsScreen(smart: Boolean, modifier: Modifier = Modifier,
 @Composable
 internal fun AutomaticTestsContent(smart: Boolean, settings: AutomaticTestSettings, used: Int, modeUsed: Int,
     status: AutomaticScreenStatus, next: Long, plannedKey: Long, day: Long, outcome: Pair<Long, String>?,
-    lastTest: Pair<Long, Float?>?, notificationsEnabled: Boolean, modifier: Modifier = Modifier, onBack: () -> Unit = {},
+    lastTest: Pair<Long, Float?>?, notificationsEnabled: Boolean, modifier: Modifier = Modifier,
     onEnabled: (Boolean) -> Unit = {}, onFrequency: (Int) -> Unit = {}, onHelp: () -> Unit = {},
     records: List<AutomaticSlotRecord> = emptyList(), onCustom: () -> Unit = {},
     onEditTime: (Int) -> Unit = {}, onRemoveTime: (Int) -> Unit = {}, plannedAt: Long = next,
@@ -187,11 +187,6 @@ internal fun AutomaticTestsContent(smart: Boolean, settings: AutomaticTestSettin
     }
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconButton(onClick = hapticClick(action = onBack)) { Icon(OrbitSymbols.ArrowBack, stringResource(R.string.auto_back)) }
-            Text(stringResource(if (smart) R.string.auto_smart_title else R.string.auto_scheduled_title),
-                style = MaterialTheme.typography.headlineSmall, modifier = Modifier.weight(1f))
-        }
         Text(stringResource(if (smart) R.string.auto_smart_description else R.string.auto_scheduled_description),
             style = MaterialTheme.typography.bodyMedium, color = palette.onSurfaceVariant)
         Surface(shape = DashDesign.section, color = palette.surfaceContainerLow, contentColor = palette.onSurface) {

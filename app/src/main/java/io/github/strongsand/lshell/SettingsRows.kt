@@ -72,8 +72,9 @@ internal fun SettingsActionRow(title: String, value: String? = null, supporting:
     enabled: Boolean = true, onClick: () -> Unit) {
     val grouped = LocalGroupedSettings.current
     val container = if (grouped) MaterialTheme.colorScheme.surfaceContainerLow else MaterialTheme.colorScheme.surface
-    Surface(onClick = hapticClick(action = onClick),enabled = enabled,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 56.dp),
+    val interaction = rememberPressSource()
+    Surface(onClick = hapticClick(action = onClick),enabled = enabled,interactionSource = interaction,
+        modifier = Modifier.fillMaxWidth().pressMotion(interaction, .985f).heightIn(min = 56.dp),
         shape = if (grouped) settingsRowShape else RectangleShape, color = container) {
         if (grouped) {
             val alpha = if (enabled) 1f else .38f

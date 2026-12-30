@@ -1,13 +1,27 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="widget_background">#F8F5EC</color>
-    <color name="widget_inner">#EFEBDD</color>
-    <color name="widget_primary">#F4E6B5</color>
-    <color name="widget_accent">#6B5400</color>
-    <color name="widget_secondary">#4F6B49</color>
-    <color name="widget_text">#242218</color>
-    <color name="widget_muted">#625D4E</color>
-    <color name="widget_online">#386A44</color>
-    <color name="widget_warning">#B3261E</color>
-    <color name="widget_on_primary">#241A00</color>
+    <color name="widget_background">#EDF3FF</color>
+    <color name="widget_neutral">#E1E6F1</color>
+    <color name="widget_blue">#D0E4FF</color>
+    <color name="widget_on_blue">#001D35</color>
+    <color name="widget_lavender">#D9E1FF</color>
+    <color name="widget_on_lavender">#111A3A</color>
+    <color name="widget_purple">#E1E0FF</color>
+    <color name="widget_on_purple">#17134A</color>
+    <color name="widget_text">#161C24</color>
+    <color name="widget_muted">#42474E</color>
+    <color name="widget_accent">#0061A4</color>
+    <color name="widget_on_accent">#FFFFFF</color>
+    <color name="widget_free">#1B5A38</color>
+    <color name="widget_partial">#6B4A00</color>
+    <color name="widget_blocked">#D2362A</color>
+    <color name="widget_unread">#DAE3EF</color>
+    <color name="widget_outline">#B4BDCB</color>
+    <color name="widget_no_data">#B4BDCB</color>
+    <color name="widget_alert">#FFDAD5</color>
+    <color name="widget_on_alert">#410002</color>
+    <color name="widget_alert_sky">#F6C8C2</color>
+    <color name="widget_alert_outline">#D79F98</color>
+    <color name="widget_stale">#E6E9EF</color>
+    <color name="widget_stale_text">#535963</color>
 </resources>

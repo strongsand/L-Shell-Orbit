@@ -23,6 +23,12 @@ Optional L-Shell Beacon
 
 L-Shell Orbit does not upload terminal metrics, router information, obstruction data, reports, location, or sensor readings to a L-Shell Orbit server or another analytics service.
 
+The optional device suggestion in a traffic recording compares local router
+counters with observed download traffic. Recent device names, identifiers and
+counter deltas used for this suggestion stay in app memory. They are excluded
+from exports, backups and notifications. The recording stores the opt-in and
+local traffic history used to recalculate download episodes.
+
 Optional scheduled and smart speed tests are disabled by default. When enabled,
 they request the existing speed test from the local Starlink router; the router
 performs the test using the connection. The request disables optional test
@@ -65,6 +71,7 @@ chosen document provider can synchronize it independently. A backup saved outsid
 app-private storage can survive uninstalling the app.
 
 - Diagnostic samples, power samples, alerts, and related history are stored in the app's private local storage.
+- Local history is grouped by antenna. The hardware identifier reported by each dish, its model and the nickname the user gives it are stored on the phone and included in user-created backups. An Android Beacon stores the same identifier with its samples and sends it in its plaintext LAN history. The app sends it to no remote service.
 - Monitoring preferences and cursors are stored in app-private preferences.
 - Beacon connection metadata and sync cursors are stored in app-private preferences. Management tokens are encrypted using AES-GCM with Android Keystore and the Beacon identity as authenticated data. Capable Beacons authenticate management/ACK using HMAC; history reads remain plaintext. BLE bonding/encryption is separate from LAN security.
 - Downloaded orbital elements are stored in the app cache.
@@ -79,6 +86,7 @@ Uninstalling the app removes its app-private data according to normal Android be
 - **Wi-Fi state / multicast state**: allows optional mDNS/DNS-SD discovery of an L-Shell Beacon on the current local network, including multicast reception on older Android versions. It does not scan remote networks or upload discovery results.
 - **Nearby devices / Bluetooth**: discovers and configures an optional L-Shell Beacon nearby. On Android 12 and newer this uses `BLUETOOTH_SCAN` and `BLUETOOTH_CONNECT`; older Android versions may require location permission for BLE scanning. Discovery results remain local.
 - **Camera**: displays the live preview in AR and scans an Android Beacon pairing QR only when explicitly opened.
+- **NFC**: optionally transfers the Android Beacon pairing credential between nearby phones from the pairing screens. The final identity check uses the local network.
 - **Precise or approximate location**: obtains standard Android/GNSS location for sky-position calculations and calibration. Google Location Services is not used.
 - **Notifications**: displays monitoring, test, alert, and report notifications where Android requires permission. Android 16+ promoted ongoing notifications use the non-runtime `POST_PROMOTED_NOTIFICATIONS` permission; user/system promotion settings still apply and an ordinary foreground notification remains the fallback.
 - **Foreground service**: keeps explicitly enabled local monitoring active and visible to the user.
@@ -114,11 +122,14 @@ The separate L-Shell Beacon Android app collects local Dishy data into its own
 private SQLite database. When enabled, it advertises a random logical identity
 and generic Android type through local NSD and exposes history/status to devices
 on the same trusted LAN, without TLS. ACKs require HMAC authentication; the random
-256-bit management token appears only in an explicitly opened private pairing QR,
-never in HTTP/TXT/logs. Orbit verifies identity/proof and stores it with its existing
+256-bit management token is shared locally through an explicitly opened private QR
+or a single short-range NFC read. The NFC offer lasts up to one minute and stops
+when the sharing screen closes or the app leaves the foreground. Treat a nearby
+reader in range during the offer as capable of receiving the token. The token is
+excluded from HTTP/TXT/logs. Orbit verifies identity/proof and stores it with its existing
 AES-GCM Android Keystore credential store. The host retains its token in private,
 backup-excluded app storage. No phone hardware identifier/account is used. Both
-QR generation and scanning run on-device, without a cloud/Google Play service.
+QR generation, scanning and NFC run on-device, without a cloud/Google Play service.
 Unsynced host records are protected from age-based deletion; low space pauses
 collection. Forgetting a Beacon in Orbit removes its local credential/configuration,
 not imported history or the host data. Anyone who obtains the QR can authenticate;

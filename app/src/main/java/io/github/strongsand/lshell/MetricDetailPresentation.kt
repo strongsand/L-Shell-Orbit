@@ -27,7 +27,7 @@ internal fun currentMetricReading(kind: MetricDetailKind, snapshot: DishySnapsho
         MetricDetailKind.DOWNLOAD -> snapshot.throughput.downlinkBps
         MetricDetailKind.UPLOAD -> snapshot.throughput.uplinkBps
         MetricDetailKind.LATENCY -> snapshot.latency.popPingLatencyMs
-        MetricDetailKind.SIGNAL -> snapshot.latency.popPingDropRate * 100f
+        MetricDetailKind.SIGNAL -> snapshot.signalQuality?.percent ?: Float.NaN
         MetricDetailKind.POWER -> powerSample?.powerWatts ?: Float.NaN
     }
     if (!snapshot.isOnline || snapshot.isFromCache) return CurrentMetricReading(
@@ -36,7 +36,6 @@ internal fun currentMetricReading(kind: MetricDetailKind, snapshot: DishySnapsho
     )
     if (now - snapshot.timestamp !in 0L..10_000L || !raw.isFinite() ||
         (if (kind == MetricDetailKind.LATENCY) raw <= 0f else raw < 0f) ||
-        (kind == MetricDetailKind.SIGNAL && raw > 100f) ||
         (kind == MetricDetailKind.POWER && (powerSample == null || now - powerSample.timestamp !in 0L..15_000L)))
         return CurrentMetricReading(CurrentMetricState.UNAVAILABLE)
     return CurrentMetricReading(CurrentMetricState.AVAILABLE,
@@ -62,11 +61,11 @@ internal fun MetricDetailValueText(value: String, style: TextStyle, modifier: Mo
     val emphasis = remember { Animatable(1f) }
     LaunchedEffect(value, motion) {
         if (motion) {
-            emphasis.snapTo(.86f)
-            emphasis.animateTo(1f, OrbitMotion.spec(OrbitMotionRole.STATE, true))
+            emphasis.snapTo(.92f)
+            emphasis.animateTo(1f, OrbitMotion.arrive(180))
         } else emphasis.snapTo(1f)
     }
-    Text(value, modifier.graphicsLayer { alpha = if (motion) emphasis.value.coerceIn(.86f, 1f) else 1f },
+    Text(value, modifier.graphicsLayer { alpha = if (motion) emphasis.value.coerceIn(.92f, 1f) else 1f },
         style = style.copy(fontFeatureSettings = "tnum"), color = color)
 }
 

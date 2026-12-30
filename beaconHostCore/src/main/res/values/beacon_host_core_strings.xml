@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="beacon_host_notification_title">L-Shell Beacon</string>
+    <string name="beacon_host_channel">Coleta do Beacon</string>
+    <string name="beacon_host_service_active">Serviço ativo</string>
+    <string name="beacon_host_notification_collecting">Coletando a telemetria local da Starlink</string>
+    <string name="beacon_host_notification_unavailable">Antena indisponível. Aguardando reconexão.</string>
+    <string name="beacon_host_notification_starting">Iniciando a coleta local</string>
+    <string name="beacon_host_stop">Parar</string>
+    <string name="beacon_host_nfc_pair_title">Parear com L-Shell Orbit</string>
+</resources>

@@ -10,12 +10,11 @@
     <string name="reports_other_tests">Other tests available in details</string>
     <string name="reports_completed_tests">Completed: %1$d</string>
     <string name="reports_data_export">Data and export</string>
-    <string name="reports_select_folder">Choose a folder in Settings → Data and export.</string>
+    <string name="reports_select_folder">Choose the folder where reports will be saved.</string>
     <string name="reports_generated_late">Generated %1$s late</string>
     <string name="reports_access_interruptions">Access interruptions</string>
     <string name="reports_no_interruptions">No observed interruptions</string>
     <string name="reports_event_count">Events: %1$d</string>
-    <string name="reports_longest_at">Longest interruption: %1$s at %2$s</string>
     <string name="reports_start">Start</string>
     <string name="reports_end">End</string>
     <string name="reports_observed_until">Observed until</string>

@@ -128,7 +128,7 @@ class UiResourceParityTest {
     }
 
     @Test fun allWidgetPickerNamesExistAndUseTheCorrectLanguage() {
-        val suffixes = listOf("summary", "speed", "connection", "test", "alerts", "trends", "obstruction", "report", "beacon")
+        val suffixes = listOf("obstruction", "now", "drops", "power", "summary", "beacon")
         for (folder in folders) for (suffix in suffixes) {
             assertTrue(text(folder, "widget_${suffix}_name").startsWith("L-Shell Orbit · "))
         }

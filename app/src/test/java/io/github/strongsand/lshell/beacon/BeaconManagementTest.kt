@@ -50,8 +50,8 @@ class BeaconManagementTest {
         val preferences = object : BeaconSyncCursor {
             override fun configuredBeacon() = device
             override fun pairedBeacon(): PairedBeacon? = null
-            override fun lastSyncedSequence() = cursor
-            override fun setLastSyncedSequence(sequence: Long) { cursor = sequence; actions += "cursor" }
+            override fun lastSyncedSequence(beaconId: String) = cursor
+            override fun setLastSyncedSequence(beaconId: String, sequence: Long) { cursor = sequence; actions += "cursor" }
         }
         val sink = object : BeaconHistorySink {
             override fun latestBeaconSequence(beaconId: String) = 10L
@@ -74,8 +74,8 @@ class BeaconManagementTest {
         val prefs = object : BeaconSyncCursor {
             override fun configuredBeacon() = device
             override fun pairedBeacon(): PairedBeacon? = null
-            override fun lastSyncedSequence() = 0L
-            override fun setLastSyncedSequence(sequence: Long) { actions += "cursor" }
+            override fun lastSyncedSequence(beaconId: String) = 0L
+            override fun setLastSyncedSequence(beaconId: String, sequence: Long) { actions += "cursor" }
         }
         val sink = object : BeaconHistorySink {
             override fun latestBeaconSequence(beaconId: String) = 0L
@@ -101,8 +101,8 @@ class BeaconManagementTest {
         val prefs = object : BeaconSyncCursor {
             override fun configuredBeacon() = device
             override fun pairedBeacon(): PairedBeacon? = null
-            override fun lastSyncedSequence() = cursor
-            override fun setLastSyncedSequence(sequence: Long) { cursor = sequence }
+            override fun lastSyncedSequence(beaconId: String) = cursor
+            override fun setLastSyncedSequence(beaconId: String, sequence: Long) { cursor = sequence }
         }
         val sink = object : BeaconHistorySink {
             override fun latestBeaconSequence(beaconId: String) = rows.keys.filter { it.first == beaconId }.maxOfOrNull { it.second } ?: 0L
@@ -131,8 +131,8 @@ class BeaconManagementTest {
         val prefs = object : BeaconSyncCursor {
             override fun configuredBeacon() = device
             override fun pairedBeacon(): PairedBeacon? = null
-            override fun lastSyncedSequence() = cursor
-            override fun setLastSyncedSequence(sequence: Long) { cursor = sequence; actions += "cursor:$sequence" }
+            override fun lastSyncedSequence(beaconId: String) = cursor
+            override fun setLastSyncedSequence(beaconId: String, sequence: Long) { cursor = sequence; actions += "cursor:$sequence" }
         }
         val sink = object : BeaconHistorySink {
             override fun latestBeaconSequence(beaconId: String) = durable

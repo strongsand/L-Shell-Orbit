@@ -9,7 +9,6 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
@@ -23,6 +22,7 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
+import io.github.strongsand.lshell.DashDesign
 import io.github.strongsand.lshell.LocalOrbitMotion
 import io.github.strongsand.lshell.R
 import io.github.strongsand.lshell.hapticClick
@@ -72,7 +72,7 @@ internal fun rememberArGpsQuality(location: Location?, providerAvailable: Boolea
 }
 
 @Composable
-internal fun ArGpsQualityChip(quality: ArGpsQuality, onClick: () -> Unit) {
+internal fun ArGpsQualityChip(quality: ArGpsQuality, onClick: () -> Unit, modifier: Modifier = Modifier) {
     val palette = MaterialTheme.colorScheme
     val label = stringResource(quality.label)
     val description = stringResource(R.string.ar_gps_quality_accessibility, label)
@@ -82,10 +82,10 @@ internal fun ArGpsQualityChip(quality: ArGpsQuality, onClick: () -> Unit) {
     val container = if (quality.bars > 0) palette.secondaryContainer else palette.surfaceContainerHigh
     val foreground = if (quality.bars > 0) palette.onSecondaryContainer else palette.onSurfaceVariant
     Surface(onClick = hapticClick(action = onClick),
-        modifier = Modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) {
+        modifier = modifier.heightIn(min = 48.dp).semantics(mergeDescendants = true) {
             contentDescription = description
         },
-        shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp, bottomEnd = 22.dp, bottomStart = 12.dp),
+        shape = DashDesign.pill,
         color = container, contentColor = foreground) {
         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp).clearAndSetSemantics {},
             horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {

@@ -10,13 +10,17 @@ class DailyReportEventCompatibilityTest {
 
     @Test fun legacyVariantsKeepIdenticalAvailabilityDurationsAndMetrics() {
         val reference = report("Conexão com a antena perdida", "Conexão com a antena restabelecida")
-        assertEquals(5000L, reference.offlineMs)
+        // Losing contact with the dish is time without data, not an outage.
+        assertTrue(reference.interruptions.isEmpty())
+        assertEquals(0L, reference.offlineMs)
         assertEquals(4000L, reference.onlineMs)
-        assertEquals(4000f / 9000f * 100f, reference.availabilityPercent!!, .001f)
+        assertEquals(100f, reference.availabilityPercent!!, .001f)
+        assertEquals(listOf(ReportInterruption(2000, 7000, ReportLabels.OUT_OF_RANGE, true)), reference.outOfRange)
         for (lost in listOf("Conexão perdida", "Conexão com a antena perdida")) {
             for (restored in listOf("Conexão restaurada", "Conexão restabelecida", "Conexão com a antena restabelecida")) {
                 val actual = report(lost, restored)
                 assertEquals(reference.interruptions, actual.interruptions)
+                assertEquals(reference.outOfRange, actual.outOfRange)
                 assertEquals(reference.onlineMs, actual.onlineMs)
                 assertEquals(reference.offlineMs, actual.offlineMs)
                 assertEquals(reference.availabilityPercent, actual.availabilityPercent)
@@ -29,8 +33,8 @@ class DailyReportEventCompatibilityTest {
         val rows = listOf(HistoryEntry(2000, "event", "Conexão perdida"),
             HistoryEntry(3000, "event", "Alerta: conexão restaurada de outro equipamento"))
         val result = DailyReportGenerator.generate(rows, 0, 8000)
-        assertFalse(result.interruptions.single().resolved)
-        assertEquals(6000L, result.interruptions.single().durationMs)
+        assertFalse(result.outOfRange!!.single().resolved)
+        assertEquals(6000L, result.outOfRange!!.single().durationMs)
     }
     @Test fun canonicalAlertsPairAliasesWithoutPairingADifferentAlert() {
         val rows = listOf(HistoryEntry(1000, "event", "Alerta: Desligamento de Emergência por Alta Temperatura"),

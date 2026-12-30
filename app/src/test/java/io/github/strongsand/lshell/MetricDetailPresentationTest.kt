@@ -1,6 +1,7 @@
 package io.github.strongsand.lshell
 
 import io.github.strongsand.lshell.core.model.DishState
+import io.github.strongsand.lshell.core.model.DishSignalQuality
 import io.github.strongsand.lshell.core.model.DishySnapshot
 import io.github.strongsand.lshell.core.model.LatencyStats
 import io.github.strongsand.lshell.core.model.ThroughputStats
@@ -67,10 +68,38 @@ class MetricDetailPresentationTest {
         assertEquals(listOf(9.0), stored.values)
         assertEquals(CurrentMetricState.DISCONNECTED,
             currentMetricReading(MetricDetailKind.UPLOAD, live.copy(isOnline = false), 20_000)?.state)
-        assertEquals(CurrentMetricReading(CurrentMetricState.AVAILABLE, 0f),
+        assertEquals(CurrentMetricReading(CurrentMetricState.UNAVAILABLE),
             currentMetricReading(MetricDetailKind.SIGNAL, live, 20_000))
         assertEquals(CurrentMetricReading(CurrentMetricState.UNAVAILABLE),
             currentMetricReading(MetricDetailKind.POWER, live, 20_000))
+    }
+
+    @Test fun currentSignalQualityUsesOnlyFreshSignalStatus() {
+        val measured = live.copy(signalQuality = DishSignalQuality.fromWire(.72f),
+            latency = LatencyStats(popPingDropRate = .09f))
+        assertEquals(CurrentMetricReading(CurrentMetricState.AVAILABLE, 72f),
+            currentMetricReading(MetricDetailKind.SIGNAL, measured, 20_000))
+        assertEquals(CurrentMetricReading(CurrentMetricState.AVAILABLE, 0f),
+            currentMetricReading(MetricDetailKind.SIGNAL, measured.copy(signalQuality = DishSignalQuality.fromWire(0f)), 20_000))
+        assertEquals(CurrentMetricReading(CurrentMetricState.UNAVAILABLE),
+            currentMetricReading(MetricDetailKind.SIGNAL, measured, 30_001))
+        assertEquals(CurrentMetricReading(CurrentMetricState.DISCONNECTED),
+            currentMetricReading(MetricDetailKind.SIGNAL, measured.copy(isFromCache = true), 20_000))
+    }
+
+    @Test fun signalHistoryPreservesMissingReadingsAndDoesNotUsePacketLoss() {
+        val rows = listOf(
+            HistoryEntry(1_000, "reading", "", dropPercent = 72f, signalQuality = 0f),
+            HistoryEntry(2_000, "terminal_history", "", dropPercent = 22f),
+            HistoryEntry(3_000, "reading", "", signalQuality = .20f),
+            HistoryEntry(3_040, "reading", "", dropPercent = 0f),
+            HistoryEntry(4_000, "reading", "", signalQuality = 1f),
+            HistoryEntry(5_000, "reading", "", signalQuality = Float.NaN)
+        )
+        val series = MetricHistorySeriesBuilder.build(rows, MetricDetailKind.SIGNAL.historyMetric(), 1_000, 6_000)
+        assertEquals(listOf(1_000L, 3_000L, 4_000L, 5_000L), series.points.map { it.time })
+        assertEquals(listOf(0.0, null, 100.0, null), series.points.map { it.measurement?.value })
+        assertEquals(listOf(0.0, 100.0), series.values)
     }
     private val points = listOf(
         MetricHistoryPoint(1_000, TrafficValue(0.0, TrafficOrigin.LOCAL_PHONE, 1_000)),

@@ -1,56 +1,105 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">L-Shell Orbit</string>
-    <string name="widget_summary_name">L-Shell Orbit · Resumo</string>
-    <string name="widget_speed_name">L-Shell Orbit · Velocidade</string>
-    <string name="widget_connection_name">L-Shell Orbit · Conexão</string>
-    <string name="widget_test_name">L-Shell Orbit · Teste</string>
-    <string name="widget_alerts_name">L-Shell Orbit · Alertas</string>
-    <string name="widget_trends_name">L-Shell Orbit · Tendência</string>
     <string name="widget_obstruction_name">L-Shell Orbit · Obstrução</string>
-    <string name="widget_report_name">L-Shell Orbit · Relatório</string>
+    <string name="widget_now_name">L-Shell Orbit · Starlink agora</string>
+    <string name="widget_drops_name">L-Shell Orbit · Quedas em 24 h</string>
+    <string name="widget_power_name">L-Shell Orbit · Potência</string>
+    <string name="widget_summary_name">L-Shell Orbit · Resumo</string>
     <string name="widget_beacon_name">L-Shell Orbit · Beacon</string>
-    <string name="widget_obstruction_description">Estado, obstrução e cobertura do mapa da antena.</string>
-    <string name="widget_report_description">Disponibilidade e cobertura do último relatório salvo.</string>
-    <string name="widget_beacon_description">Estado do Beacon, registros pendentes e última sincronização.</string>
-    <string name="widget_surveyed">Analisado %1$s</string>
-    <string name="widget_updated_time">Atualizado %1$s</string>
-    <string name="widget_cached_reading">Última leitura · %1$s</string>
-    <string name="widget_last_reading">Última leitura</string>
-    <string name="widget_light_obstruction">Obstrução leve</string>
-    <string name="widget_relevant_obstruction">Obstrução relevante</string>
-    <string name="widget_partial_map">Mapa parcial</string>
-    <string name="widget_no_data">Sem dados</string>
-    <string name="widget_dish_offline">Antena indisponível</string>
-    <string name="widget_map_unavailable">Mapa ainda indisponível</string>
-    <string name="widget_unsurveyed">Não analisado</string>
-    <string name="widget_loading">Carregando…</string>
-    <string name="widget_open_reports">Abra para ver os relatórios.</string>
-    <string name="widget_observed">Observado %1$s do período</string>
-    <string name="widget_coverage_unknown">Cobertura indisponível</string>
-    <string name="widget_latency">Latência</string>
+    <string name="widget_obstruction_description">Quanto do céu está bloqueado, com o mapa da antena.</string>
+    <string name="widget_now_description">Estado, download, upload e latência da última leitura.</string>
+    <string name="widget_drops_description">Quedas nas últimas 24 horas e os horários sem dados.</string>
+    <string name="widget_power_description">Potência da antena e o gráfico da última hora.</string>
+    <string name="widget_summary_description">Estado, obstrução, latência e potência em uma linha.</string>
+    <string name="widget_beacon_description">Registros pendentes no Beacon e botão para sincronizar.</string>
+    <string name="widget_obstruction_title">Obstrução</string>
+    <string name="widget_now_title">Starlink agora</string>
+    <string name="widget_drops_title">Quedas em 24 h</string>
+    <string name="widget_power_title">Potência</string>
+    <string name="widget_summary_title">Resumo</string>
     <string name="widget_beacon_title">Beacon</string>
-    <string name="widget_storage_attention">Armazenamento requer atenção</string>
-    <string name="widget_dish_wait">Aguardando antena</string>
-    <string name="widget_recording">Registrando</string>
-    <string name="widget_online">Online</string>
-    <string name="widget_pending">Pendentes</string>
-    <string name="widget_last_sync">Sincronizado · %1$s</string>
-    <string name="widget_unknown">Sem informação</string>
-    <string name="widget_preview_date">10 out.</string>
-    <string name="widget_preview_time">9:21</string>
-    <string name="widget_preview_report_summary">Conexão estável</string>
-    <string name="widget_preview_report_coverage" formatted="false">Observado 98,5% do período</string>
-    <string name="widget_preview_sync">Sincronizado · 9:21</string>
-    <string name="widget_preview_obstruction_value">0,1%</string>
-    <string name="widget_preview_availability_value">100,0%</string>
-    <string name="widget_beacon_full_title">L-Shell Beacon</string>
-    <string name="widget_surveyed_compact">%1$s analisado</string>
-    <string name="widget_observed_short">observado</string>
-    <string name="widget_collection_active">COLETA ATIVA</string>
-    <string name="widget_operational_state">ESTADO</string>
-    <string name="widget_synced_short">Sincronizado</string>
-    <string name="widget_sync_time_label">Última sync</string>
-    <string name="widget_preview_surveyed" formatted="false">37% analisado</string>
-    <string name="widget_preview_coverage_value">98%</string>
+    <string name="widget_beacon_mode">Modo Beacon</string>
+    <string name="widget_connected">Conectado</string>
+    <string name="widget_offline">Sem conexão</string>
+    <string name="widget_since">Desde %1$s</string>
+    <string name="widget_searching">Procurando satélites</string>
+    <string name="widget_cause_unknown">A antena não informou a causa</string>
+    <string name="widget_clear_sky">Céu livre</string>
+    <string name="widget_blocked_side">Algo bloqueia %1$s</string>
+    <string name="widget_blocked_sky">Algo bloqueia o céu</string>
+    <string name="widget_obstruction_value">Obstrução %1$s</string>
+    <string name="widget_map_missing">Mapa ainda não lido</string>
+    <string name="widget_unit_mbps">Mbps</string>
+    <string name="widget_unit_ms">ms</string>
+    <plurals name="widget_drops">
+        <item quantity="one">%1$s queda</item>
+        <item quantity="other">%1$s quedas</item>
+    </plurals>
+    <string name="widget_drops_zero">Nenhuma queda</string>
+    <string name="widget_drops_total">%1$s fora do ar</string>
+    <string name="widget_drops_none">Nas últimas 24 h</string>
+    <string name="widget_drops_none_partial">Nos horários com dados</string>
+    <string name="widget_longest">Maior: %1$s, às %2$s</string>
+    <string name="widget_data_since">Dados desde %1$s</string>
+    <string name="widget_no_data_time">Sem dados: %1$s</string>
+    <string name="widget_axis_hour">%1$sh</string>
+    <string name="widget_axis_now">agora</string>
+    <string name="widget_date_pattern">dd/MM</string>
+    <string name="widget_last_reading_at">Última leitura às %1$s</string>
+    <string name="widget_last_reading_on">Última leitura em %1$s às %2$s</string>
+    <string name="widget_loading">Carregando…</string>
+    <string name="widget_refreshing">Atualizando…</string>
+    <string name="widget_out_of_range">Antena fora de alcance</string>
+    <string name="widget_out_of_range_detail">Conecte ao Wi-Fi da Starlink para atualizar.</string>
+    <string name="widget_no_dish">Nenhuma antena configurada</string>
+    <string name="widget_no_dish_detail">Abra o Orbit no Wi-Fi da Starlink para começar.</string>
+    <string name="widget_no_reading">Sem leitura</string>
+    <string name="widget_no_reading_detail">A antena ainda não informou este dado.</string>
+    <string name="widget_open_app">Abrir Orbit</string>
+    <plurals name="widget_beacon_pending">
+        <item quantity="one">%1$s registro pendente</item>
+        <item quantity="other">%1$s registros pendentes</item>
+    </plurals>
+    <string name="widget_beacon_pending_zero">Nenhum registro pendente</string>
+    <plurals name="widget_beacon_unsent">
+        <item quantity="one">%1$s registro a enviar</item>
+        <item quantity="other">%1$s registros a enviar</item>
+    </plurals>
+    <plurals name="widget_beacon_received">
+        <item quantity="one">%1$s registro recebido</item>
+        <item quantity="other">%1$s registros recebidos</item>
+    </plurals>
+    <string name="widget_beacon_received_zero">Nenhum registro novo</string>
+    <string name="widget_beacon_sync">Sincronizar agora</string>
+    <string name="widget_beacon_syncing">Sincronizando…</string>
+    <string name="widget_beacon_progress">Sincronizando: %1$s de %2$s</string>
+    <string name="widget_beacon_failed">Falha ao sincronizar</string>
+    <string name="widget_beacon_missing">Nenhum Beacon conectado</string>
+    <string name="widget_beacon_unread">Pendentes ainda não lidos</string>
+    <string name="widget_description_reading">%1$s. %2$s. Leitura às %3$s</string>
+    <string name="widget_description_now">Download %1$s Mbps, upload %2$s Mbps, latência %3$s ms</string>
+    <string name="widget_preview_time">13:10</string>
+    <string name="widget_preview_obstruction_value" formatted="false">0,1%</string>
+    <string name="widget_preview_download">6,6</string>
+    <string name="widget_preview_upload">0,3</string>
+    <string name="widget_preview_latency">20</string>
+    <string name="widget_preview_power">18,4 W</string>
+    <string name="widget_preview_summary">Céu livre · 20 ms · 18,4 W</string>
+    <string name="widget_preview_drops">3 quedas</string>
+    <string name="widget_preview_drops_total">1 min 48 s fora do ar</string>
+    <string name="widget_preview_drops_longest">Maior: 1 min 12 s, às 03:41</string>
+    <string name="widget_preview_beacon">60 registros pendentes</string>
+    <string-array name="widget_sky_sides">
+        <item>o norte</item>
+        <item>o nordeste</item>
+        <item>o leste</item>
+        <item>o sudeste</item>
+        <item>o sul</item>
+        <item>o sudoeste</item>
+        <item>o oeste</item>
+        <item>o noroeste</item>
+    </string-array>
+    <string name="widget_battery">Bateria %1$d%%</string>
+    <string name="widget_battery_charging">Bateria %1$d%%, carregando</string>
 </resources>

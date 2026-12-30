@@ -55,38 +55,45 @@ internal fun TelemetryCharts(samples: List<TelemetrySample>, beaconHistoryRevisi
     editorScroll: CardEditorScroll, liveSnapshot: DishySnapshot? = null, livePowerWatts: Float? = null) {
     val context = LocalContext.current
     val arrangement = rememberCardArrangement("antenna", listOf("latency", "loss", "download", "upload", "power"))
+    val antennas by AntennaProfiles.state.collectAsState()
+    val scope = antennas.home
     var minutes by rememberSaveable { mutableIntStateOf(10) }
     var chooseWindow by remember { mutableStateOf(false) }
-    var stored by remember { mutableStateOf<List<SourcedTelemetry>>(emptyList()) }
+    var stored by remember(scope) { mutableStateOf<List<HistoryEntry>>(emptyList()) }
     val newestSecond = samples.lastOrNull()?.timestamp?.div(60_000L)
     // A completed Beacon ACK updates this revision through BeaconState. Including it in the
     // effect key makes newly persisted Beacon rows appear without reopening the Antenna screen.
-    LaunchedEffect(minutes, newestSecond, beaconHistoryRevision) {
+    LaunchedEffect(minutes, newestSecond, beaconHistoryRevision, scope) {
         stored = withContext(Dispatchers.IO) {
             HistoryStore(context).use { store ->
-                store.between(System.currentTimeMillis() - minutes * 60_000L, System.currentTimeMillis() + 1_000L)
+                store.between(System.currentTimeMillis() - minutes * 60_000L, System.currentTimeMillis() + 1_000L, scope)
                     .filter { it.kind == "reading" || it.kind == "terminal_history" || it.kind == "beacon_history" }
-                    .map { entry -> SourcedTelemetry(
-                        TelemetrySample(entry.timestamp, entry.downloadMbps, entry.uploadMbps,
-                            entry.latencyMs, entry.dropPercent, entry.powerWatts),
-                        entry.source, when (entry.kind) { "terminal_history" -> 1_000; "beacon_history" -> 5_000; else -> 2_000 }
-                    ) }
             }
         }
     }
     val windowMs = minutes * 60_000L
     val recent = remember(samples, stored, minutes) {
-        val live = samples.map { SourcedTelemetry(it, BeaconSampleSource.LOCAL_PHONE) }
-        (stored + live)
-            .filter { it.sample.timestamp >= System.currentTimeMillis() - windowMs }
-            .distinctBy { it.sample.timestamp / 1_000L }.sortedBy { it.sample.timestamp }
+        val cutoff = System.currentTimeMillis() - windowMs
+        val live = samples.filter { it.timestamp >= cutoff && scope.includes(it.dishId) }.map { it.toHistoryEntry() }
+        mergeTelemetryHistory(stored, live).filter { it.timestamp >= cutoff }
+            .filter(NativeHistoryContinuity::observes).distinctBy { it.timestamp / 1_000L }.sortedBy { it.timestamp }
+            .let { rows -> rows.mapIndexed { index, entry ->
+                val next = rows.getOrNull(index + 1)
+                SourcedTelemetry(
+                    TelemetrySample(entry.timestamp, entry.downloadMbps, entry.uploadMbps,
+                        entry.latencyMs, entry.dropPercent, entry.powerWatts),
+                    // A missing metric in the next row still breaks its own line.
+                    entry.source, NativeHistoryContinuity.support(entry, entry.timestamp, next?.timestamp,
+                        listOfNotNull(next)) { true }
+                )
+            } }
     }
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             SectionHeading(pluralStringResource(R.plurals.ui_last_minutes, minutes, minutes), stringResource(R.string.ui_tap_the_chart_to_explore_each_reading))
         }
         IconButton(onClick = hapticClick { chooseWindow = true }) {
-            Icon(OrbitSymbols.Edit, contentDescription = androidx.compose.ui.res.stringResource(R.string.editorial_chart_period))
+            Icon(OrbitSymbols.Schedule, contentDescription = androidx.compose.ui.res.stringResource(R.string.editorial_chart_period))
         }
     }
     Spacer(Modifier.height(12.dp))
@@ -136,7 +143,7 @@ internal fun TelemetryCharts(samples: List<TelemetrySample>, beaconHistoryRevisi
     }
     if (chooseWindow) AlertDialog(
         onDismissRequest = { chooseWindow = false },
-        icon = { Icon(OrbitSymbols.Edit, null) },
+        icon = { Icon(OrbitSymbols.Schedule, null) },
         title = { Text(androidx.compose.ui.res.stringResource(R.string.editorial_chart_period_title)) },
         text = {
             Column(Modifier.heightIn(max = 420.dp).verticalScroll(rememberScrollState()),
@@ -183,6 +190,8 @@ private fun OriginLegendItem(label: String, color: Color) {
 @Composable
 private fun MiniChart(title: String, unit: String, values: List<Float>, samples: List<SourcedTelemetry>,
                       windowMs: Long, windowMinutes: Int, color: Color, fillColor: Color, compact: Boolean = false, liveValue: Float? = null) {
+    // One decimal as elsewhere; loss keeps two so a small measured loss does not read as zero.
+    fun reading(value: Float) = (if (unit == "%") "%.2f" else "%.1f").format(value)
     val haptics = rememberDashHaptics()
     val grid = MaterialTheme.colorScheme.onSurfaceVariant
     val plotBackground = MaterialTheme.colorScheme.surfaceContainer
@@ -254,8 +263,8 @@ private fun MiniChart(title: String, unit: String, values: List<Float>, samples:
         selectedTime = samples[index].sample.timestamp
     }
     val description = androidx.compose.ui.res.stringResource(R.string.editorial_graph_summary, title, shownTime,
-        shownValue.takeIf { it.isFinite() }?.let { "${"%.2f".format(it)} $unit" } ?: androidx.compose.ui.res.stringResource(R.string.editorial_no_reading),
-        peak?.let { "${"%.2f".format(it)} $unit" } ?: androidx.compose.ui.res.stringResource(R.string.editorial_no_reading))
+        shownValue.takeIf { it.isFinite() }?.let { "${reading(it)} $unit" } ?: androidx.compose.ui.res.stringResource(R.string.editorial_no_reading),
+        peak?.let { "${reading(it)} $unit" } ?: androidx.compose.ui.res.stringResource(R.string.editorial_no_reading))
     val previousReading = androidx.compose.ui.res.stringResource(R.string.editorial_previous_reading)
     val nextReading = androidx.compose.ui.res.stringResource(R.string.editorial_next_reading)
     val returnRecent = androidx.compose.ui.res.stringResource(R.string.editorial_return_recent)
@@ -301,17 +310,17 @@ private fun MiniChart(title: String, unit: String, values: List<Float>, samples:
                 modifier = Modifier.fillMaxWidth()) {
                 Column(Modifier.widthIn(max = 240.dp)) {
                     if (compact) {
-                        Text(if (shownValue.isFinite()) "%.2f".format(shownValue) else "—",
+                        Text(if (shownValue.isFinite()) reading(shownValue) else "—",
                             style = MaterialTheme.typography.headlineSmall, color = color)
                         Text(unit, style = MaterialTheme.typography.labelLarge, color = color)
-                    } else HomeMetricValue(if (shownValue.isFinite()) "%.2f".format(shownValue) else "—", unit, color)
+                    } else HomeMetricValue(if (shownValue.isFinite()) reading(shownValue) else "—", unit, color)
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(shownTime, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     if (samples[selected].source == BeaconSampleSource.BEACON || compact && hasBeacon)
                         Text(if (samples[selected].source == BeaconSampleSource.BEACON) stringResource(R.string.traffic_beacon) else "",
                             style = MaterialTheme.typography.labelMedium, color = beaconLine, minLines = 1)
-                    Text(androidx.compose.ui.res.stringResource(R.string.editorial_peak_value, peak?.let { "%.2f".format(it) } ?: "—", unit), style = MaterialTheme.typography.labelLarge, color = color, minLines = 1)
+                    Text(androidx.compose.ui.res.stringResource(R.string.editorial_peak_value, peak?.let { reading(it) } ?: "—", unit), style = MaterialTheme.typography.labelLarge, color = color, minLines = 1)
                 }
             }
             Box(Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp))
@@ -342,6 +351,7 @@ private fun MiniChart(title: String, unit: String, values: List<Float>, samples:
                             onHorizontalDrag = { change, _ -> selectAt(change.position.x); change.consume() }
                         ) } finally { gesture.active = false }
                     }
+                    .chartReveal(windowStart, windowEnd)
                     .then(passiveDrawing)
             ) {}
             Canvas(Modifier.matchParentSize()) {

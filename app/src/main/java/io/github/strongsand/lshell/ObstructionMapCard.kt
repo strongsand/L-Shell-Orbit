@@ -3,21 +3,12 @@ package io.github.strongsand.lshell
 import androidx.compose.ui.res.stringResource
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.PointMode
 import androidx.compose.ui.graphics.StrokeCap
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -40,6 +31,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.State
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -78,12 +70,16 @@ internal class ObstructionMapState {
 internal fun rememberObstructionMapState(): ObstructionMapState {
     val state = remember { ObstructionMapState() }
     val client = remember { DishyGrpcClient() }
+    val appContext = LocalContext.current.applicationContext
     DisposableEffect(client) { onDispose { client.close() } }
     LaunchedEffect(state.refreshRequest) {
         state.loading = true
         state.error = null
         client.fetchObstructionMap().fold(
-            onSuccess = { state.map = it; state.error = null },
+            onSuccess = {
+                state.map = it; state.error = null
+                OrbitWidgetUpdates.onObstructionMap(appContext, it)
+            },
             onFailure = { state.error = it }
         )
         state.loading = false
@@ -117,7 +113,7 @@ internal fun ObstructionMapCard(boresightAzimuthDegrees: Float, state: Obstructi
         Modifier.fillMaxWidth().onGloballyPositioned {
             val bounds = it.boundsInWindow()
             visible = bounds.bottom > 0f && bounds.top < view.height && bounds.right > 0f && bounds.left < view.width
-        }.animateContentSize(if (motion) spring(dampingRatio = .82f, stiffness = 380f) else snap()),
+        },
         shape = DashDesign.section,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)
     ) {
@@ -143,10 +139,15 @@ internal fun ObstructionMapCard(boresightAzimuthDegrees: Float, state: Obstructi
 
             AnimatedContent(
                 targetState = Triple(map, error, loading),
-                transitionSpec = {
-                    if (motion) fadeIn(tween(160)) togetherWith fadeOut(tween(80))
-                    else (EnterTransition.None togetherWith ExitTransition.None).using(SizeTransform { _, _ -> snap() })
+                contentKey = { (frame, failed, refreshing) ->
+                    when {
+                        frame != null -> "map"
+                        refreshing -> "loading"
+                        failed != null -> "error"
+                        else -> "waiting"
+                    }
                 },
+                transitionSpec = { OrbitMotion.panel(0, motion) },
                 label = "estado do mapa de obstrução"
             ) { (currentMap, currentError, isLoading) ->
                 when {
@@ -167,7 +168,7 @@ internal fun ObstructionMapCard(boresightAzimuthDegrees: Float, state: Obstructi
                     else -> Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
                         Text(stringResource(R.string.ui_map_unavailable), style = MaterialTheme.typography.titleMedium)
                         Text(
-                            currentError?.message ?: stringResource(if (currentError != null) R.string.ui_map_read_error else R.string.ui_map_waiting),
+                            stringResource(if (currentError != null) R.string.ui_map_read_error else R.string.ui_map_waiting),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
@@ -196,7 +197,7 @@ private fun ObstructionMapContent(
             val north = (rowCenter - row) / gridRadius
             if (east * east + north * north <= 1f) {
                 skyCells++
-                if (usable >= 0f) surveyedCells++
+                if (usable in 0f..1f) surveyedCells++
             }
         }
         surveyedCells * 100f / skyCells.coerceAtLeast(1)

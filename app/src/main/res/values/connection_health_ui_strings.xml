@@ -4,14 +4,12 @@
     <string name="health_ui_stability_trend">Estabilidade · %1$s</string>
     <string name="health_ui_coverage_chip">Cobertura %1$s%%</string>
     <string name="health_ui_confidence_chip">Confiança %1$s</string>
-    <string name="health_ui_closed">Concluído</string>
     <string name="health_ui_ongoing">Em andamento</string>
     <string name="health_ui_insufficient_note">Ainda faltam dados para avaliar este período.</string>
     <string name="health_ui_days_observed">%1$d/%2$d dias observados</string>
     <string name="health_ui_keep_monitoring">Continue monitorando para obter tendências e comparações mais confiáveis.</string>
     <string name="health_ui_forming">Relatório ainda em formação.</string>
     <string name="health_ui_observed_only">Durante os períodos observados</string>
-    <string name="health_ui_typical_latency">Latência típica</string>
     <string name="health_ui_scheduled_speed">Velocidade agendada</string>
     <string name="health_ui_no_baseline">Sem base suficiente</string>
     <string name="health_ui_speed_pair">Download %1$s\nUpload %2$s</string>

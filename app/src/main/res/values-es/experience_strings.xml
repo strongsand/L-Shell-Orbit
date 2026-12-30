@@ -29,7 +29,7 @@
     <string name="technical_source">Fuente: %1$s</string>
     <string name="functions_monitoring">Monitoreo</string>
     <string name="functions_starlink">Starlink</string>
-    <string name="functions_tests">Pruebas y salud</string>
+    <string name="functions_tests">Pruebas</string>
     <string name="functions_beacon">Beacon</string>
     <string name="functions_tools">Herramientas</string>
     <string name="functions_search">Buscar función</string>
@@ -50,7 +50,6 @@
     <string name="function_test_history">Historial de pruebas</string>
     <string name="function_controls">Terminal y comandos</string>
     <string name="dashboard_loss">Pérdida de paquetes detectada: %1$s</string>
-    <string name="beacon_sync_flow">Beacon → teléfono · %1$d páginas confirmadas</string>
     <string name="beacon_contact">Último contacto</string>
     <string name="beacon_boot_id">Generación de arranque</string>
     <string name="beacon_wifi_rssi">Señal Wi-Fi</string>

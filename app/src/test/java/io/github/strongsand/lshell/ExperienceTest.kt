@@ -13,7 +13,14 @@ class ExperienceTest {
         assertFalse(OrbitTheme.LIGHT.isDark(true))
         assertTrue(OrbitTheme.SYSTEM.isDark(true))
         assertFalse(OrbitTheme.SYSTEM.isDark(false))
-        assertEquals(ExperienceSettings(), ExperienceSettings(OrbitTheme.SYSTEM, false))
+        assertEquals(ExperienceSettings(), ExperienceSettings(OrbitTheme.SYSTEM, HapticLevel.STANDARD, false))
+    }
+    @Test fun hapticOffAndSubtleRespectPreference() {
+        DashFeedback.entries.forEach { assertNull(hapticGesture(it, HapticLevel.OFF)) }
+        assertEquals(HapticGesture.SOFT_TICK, hapticGesture(DashFeedback.ERROR, HapticLevel.SUBTLE))
+        assertEquals(HapticGesture.CONFIRM, hapticGesture(DashFeedback.SYNC_COMPLETED, HapticLevel.STANDARD))
+        assertEquals(HapticGesture.REJECT, hapticGesture(DashFeedback.DESTRUCTIVE, HapticLevel.EXPRESSIVE))
+        assertEquals(HapticGesture.END, hapticGesture(DashFeedback.SATELLITE_SELECTED, HapticLevel.EXPRESSIVE))
     }
     @Test fun searchHandlesAccentsCaseAndMultipleTerms() {
         assertTrue(matchesFunctionSearch("obstrucao", "Antena e obstruções", "Starlink"))
@@ -57,11 +64,35 @@ class ExperienceTest {
         assertEquals(DishySkyRegion.UNMAPPED, DishyMapProjection.classify(Float.NaN))
         assertEquals(DishySkyRegion.UNMAPPED, DishyMapProjection.classify(2f))
     }
-    @Test fun overlayWorkIsBoundedAndNeverPaintsEmptyTiles() {
-        val large = DishyGrpcClient.ObstructionMapReading(123, 123, List(123 * 123) { -1f }, 80f,
+    @Test fun overlayUsesTheSameNativePointsAsTheAntennaCard() {
+        val grid = List(123 * 123) { index ->
+            when (index % 6) {
+                0 -> -1f
+                1 -> Float.NaN
+                2 -> 1.1f
+                3 -> 1f
+                4 -> .8f
+                else -> 0f
+            }
+        }
+        val large = DishyGrpcClient.ObstructionMapReading(123, 123, grid, 80f,
             DishyGrpcClient.ObstructionMapReading.ReferenceFrame.EARTH)
-        assertTrue(requireNotNull(DishyMapProjection.from(large)).cells().isEmpty())
-        assertTrue(requireNotNull(DishyMapProjection.from(large.copy(usableFractions = List(123 * 123) { 1f }))).cells().size <= 576)
+        val card = ObstructionRevealPolicy.cells(large.columns, large.rows, grid,
+            terminalFrame = false, azimuthDegrees = 0f)
+        val overlay = requireNotNull(DishyMapProjection.from(large)).cells()
+        assertEquals(card.size, overlay.size)
+        assertTrue(overlay.size > 576)
+        val regions = mapOf(SkyCellClass.UNREAD to DishySkyRegion.UNMAPPED,
+            SkyCellClass.CLEAR to DishySkyRegion.CLEAR, SkyCellClass.PARTIAL to DishySkyRegion.PARTIAL,
+            SkyCellClass.BLOCKED to DishySkyRegion.OBSTRUCTED)
+        assertEquals(card.map { regions.getValue(it.kind) }, overlay.map { it.region })
+        assertTrue(overlay.all { it.elevation in 10f..90f })
+    }
+
+    @Test fun fullResolutionPreservesTheNorthAndSouthGridCenters() {
+        val cells = requireNotNull(DishyMapProjection.from(map())).cells()
+        assertTrue(cells.contains(DishyOverlayCell(0f, 10f, DishySkyRegion.OBSTRUCTED)))
+        assertTrue(cells.contains(DishyOverlayCell(180f, 10f, DishySkyRegion.UNMAPPED)))
     }
     @Test fun eventHistoryIsBoundedAndUnknownStatusIsNotZero() {
         var events = emptyList<BeaconUiEvent>()

@@ -11,8 +11,4 @@
         <item quantity="one">%1$d outage. Longest duration: %2$s.</item>
         <item quantity="other">%1$d outages. Longest duration: %2$s.</item>
     </plurals>
-    <plurals name="editorial_retention_days">
-        <item quantity="one">%1$d day (depends on firmware)</item>
-        <item quantity="other">%1$d days (depends on firmware)</item>
-    </plurals>
 </resources>

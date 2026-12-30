@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="daily_outages">Starlink outages</string>
+    <string name="daily_offline_time">Time without connection</string>
+    <string name="daily_online_time">Time connected</string>
+    <string name="daily_availability_note">of the time with data, Starlink was connected</string>
+    <string name="daily_gap_note">Periods without data are excluded from availability. Only a dish that answered without a connection counts as an outage.</string>
+    <string name="daily_out_of_range_total">No data for %1$s</string>
+    <string name="daily_out_of_range_note">The phone could not reach the dish at these times, for example away from home. They do not count as outages.</string>
+    <string name="daily_link_lost">Starlink without connection</string>
+    <string name="daily_link_restored">Starlink connection restored</string>
+    <string name="router_clients_unavailable">Device list unavailable</string>
+    <string name="router_clients_partial">The list may be incomplete: the router did not answer this query.</string>
+</resources>

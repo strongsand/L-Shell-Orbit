@@ -1,5 +1,9 @@
 # Beacon authentication and compatibility
 
+CURRENT — checked against shared `BeaconProtocol.kt` / `BeaconAckAuthenticator`,
+Orbit `BeaconAckPolicy.kt` / `BeaconSyncManager.kt`, and ESP32
+`BeaconHttpServer.cpp` / `BeaconLifecycle.cpp`, 2026-10-17.
+
 ## Security boundary
 
 ACK is a privileged mutation: it can allow history reclamation. Discovery/history
@@ -13,6 +17,14 @@ payloads for documentation. Keep strict parser validation. Orbit protects stored
 credentials with Android Keystore; Host uses private backup-excluded storage and
 protects sensitive views; ESP32 provisions over encrypted/bonded BLE. Never print
 tokens or export them in backups, NSD announcements, logs or crash reports.
+
+Android NFC pairing delivers the same QR payload over a proprietary ISO-DEP
+application. The system binds the HCE service under `BIND_NFC_SERVICE`. The
+host requires a user-opened, unlocked foreground pairing screen, and its offer
+closes after one read, one minute, dismissal or foreground loss. The reader
+validates the discovered identity and runs the same signed LAN proof as QR.
+NFC is a short-range credential exchange and shares the QR's physical trust
+assumption. Anyone who reads the credential during the offer can authenticate.
 
 ## Exact canonical messages
 
@@ -71,7 +83,8 @@ retrying unauthenticated ACK. Any further hardening needs compatibility review.
 Time recovery is authorization-sensitive: protect nonce/boot checks and never ACK
 unrecoverable time merely to progress a cursor. ESP32 factory reset clears logical
 identity and pairing secrets; imported Orbit history stays. Re-pair after reset
-instead of substituting old credentials. See the full [protocol](BEACON_PROTOCOL.md).
+instead of substituting old credentials. See [BEACON](BEACON.md),
+[INVARIANTS](INVARIANTS.md) and the full [protocol](BEACON_PROTOCOL.md).
 
 For protocol changes, review all three consumers (Orbit, Android Host, ESP32),
 negative authentication/replay cases, lost responses, durable restart and old/new

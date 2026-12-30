@@ -2,13 +2,7 @@ package io.github.strongsand.lshell
 
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -83,10 +77,12 @@ internal fun rememberChartPulse(sampleTime: Long?): Animatable<Float, androidx.c
     return pulse
 }
 
+private val markerRing = ChartRing(.7f)
+
 internal fun DrawScope.drawChartMarker(point: Offset, color: Color, surface: Color, pulse: Float = 0f, focus: Float = 0f) {
     val p = pulse.coerceIn(0f, 1.08f); val f = focus.coerceIn(0f, 1.08f)
     drawCircle(color.copy(alpha = .04f + .10f * f + .04f * p), (9 + 5 * f + 2 * p).dp.toPx(), point)
-    drawCircle(color.copy(alpha = .16f + .12f * p), (6 + 2 * f + p).dp.toPx(), point, style = Stroke(.7.dp.toPx()))
+    drawCircle(color.copy(alpha = .16f + .12f * p), (6 + 2 * f + p).dp.toPx(), point, style = markerRing.at(this))
     drawCircle(surface, (5 + 2 * f + .5f * p).dp.toPx(), point)
     drawCircle(color, (3 + 1.5f * f + .3f * p).dp.toPx(), point)
 }
@@ -145,8 +141,7 @@ internal fun Modifier.chartScrubbing(key: Any, insetPx: Float, gesture: ChartDir
 internal fun ChartInspectionPanel(visible: Boolean, content: @Composable () -> Unit) {
     val motion = LocalOrbitMotion.current
     AnimatedVisibility(visible,
-        enter = fadeIn(tween(if (motion) 130 else 0)) + expandVertically(animationSpec = if (motion) spring(dampingRatio = 1f, stiffness = 550f) else snap()),
-        exit = fadeOut(tween(if (motion) 80 else 0)) + shrinkVertically(animationSpec = if (motion) spring(dampingRatio = 1f, stiffness = 550f) else snap())) { content() }
+        enter = OrbitMotion.disclosureEnter(motion), exit = OrbitMotion.disclosureExit(motion)) { content() }
 }
 
 /** A bucket is an aggregate of its explicit interval, never labelled as an individual reading. */

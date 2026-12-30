@@ -1,13 +1,5 @@
 package io.github.strongsand.lshell
 
-import androidx.compose.animation.EnterTransition
-import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.togetherWith
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.tween
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -50,6 +42,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Alignment
@@ -80,88 +73,67 @@ import kotlin.math.max
 
 @OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
 @Composable
-fun DailyReportsScreen(modifier: Modifier = Modifier, initialEnd: Long? = null, onBack: () -> Unit) {
+internal fun DailyReportsScreen(scope: AntennaScope, selectedEnd: Long?, retry: Int, modifier: Modifier = Modifier,
+    onRetry: () -> Unit, onSelect: (Long?) -> Unit) {
     val context = LocalContext.current
-    var reports by remember { mutableStateOf<List<DailyReport>>(emptyList()) }
-    var selectedEnd by rememberSaveable(initialEnd) { mutableStateOf(initialEnd) }
-    var loading by remember { mutableStateOf(true) }
+    var reports by remember(scope) { mutableStateOf<List<DailyReport>>(emptyList()) }
+    var loading by remember(scope) { mutableStateOf(true) }
     var failed by remember { mutableStateOf(false) }
-    var retry by remember { mutableIntStateOf(0) }
-    LaunchedEffect(selectedEnd, retry) {
+    LaunchedEffect(selectedEnd, retry, scope) {
         loading = true; failed = false
         val result = readUiList { withContext(Dispatchers.IO) {
             val store = DailyReportStore(context)
             selectedEnd?.let { end ->
-                store.refreshIfStale(end) { start, reportEnd ->
-                    DailyReportGenerator.generate(context, start, reportEnd)
+                store.refreshIfStale(end, scope.dishId) { start, reportEnd ->
+                    DailyReportGenerator.generate(context, start, reportEnd, scope)
                 }
             }
-            store.all()
+            store.all(scope)
         } }
         result.fold(onSuccess = { reports = it }, onFailure = { failed = true })
         loading = false
     }
     val motion = LocalOrbitMotion.current
+    val panelRisePx = with(LocalDensity.current) { 12.dp.roundToPx() }
     val selected = reports.firstOrNull { it.end == selectedEnd }
-    androidx.activity.compose.BackHandler(selectedEnd != null) { selectedEnd = null }
     if (failed || !loading && selectedEnd != null && selected == null) {
         Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = hapticClick { if (selectedEnd != null) selectedEnd = null else onBack() }) {
-                    Icon(OrbitSymbols.ArrowBack, stringResource(R.string.health_back))
-                }
-                Text(stringResource(R.string.health_unavailable), Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
-            }
+            Text(stringResource(R.string.health_unavailable), style = MaterialTheme.typography.headlineSmall)
             Text(stringResource(R.string.health_load_error))
-            TextButton(onClick = hapticClick { loading = true; failed = false; retry++ }) { Text(stringResource(R.string.health_retry)) }
+            TextButton(onClick = hapticClick { loading = true; failed = false; onRetry() }) { Text(stringResource(R.string.health_retry)) }
         }
         return
     }
     androidx.compose.animation.AnimatedContent(selected, contentKey = { it?.end },
-        transitionSpec = {
-            if (motion) fadeIn(tween(160)) togetherWith fadeOut(tween(80))
-            else (EnterTransition.None togetherWith ExitTransition.None).using(SizeTransform { _, _ -> snap() })
-        }, label = "report detail") { selected ->
+        transitionSpec = { OrbitMotion.panel(if (targetState == null) -panelRisePx else panelRisePx, motion) },
+        modifier = modifier, label = "report detail") { selected ->
         androidx.compose.runtime.CompositionLocalProvider(LocalOrbitVisibility provides this) {
     if (loading && selectedEnd != null && selected == null) {
-        ReportEmpty(androidx.compose.ui.res.stringResource(R.string.editorial_report_updating), loading = true)
-    } else if (selectedEnd != null && selected != null) {
-        DailyReportDetail(selected, reports.getOrNull(reports.indexOf(selected) + 1), modifier) {
-            selectedEnd = null
+        Box(Modifier.fillMaxSize().padding(horizontal = 16.dp)) {
+            ReportEmpty(androidx.compose.ui.res.stringResource(R.string.editorial_report_updating), loading = true)
         }
+    } else if (selectedEnd != null && selected != null) {
+        DailyReportDetail(selected, reports.getOrNull(reports.indexOf(selected) + 1))
     } else {
-        LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp),
+        LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp),
             verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            item {
-                Row(Modifier.fillMaxWidth().padding(top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = hapticClick(action = onBack)) {
-                        Icon(OrbitSymbols.ArrowBack, contentDescription = androidx.compose.ui.res.stringResource(R.string.editorial_back))
-                    }
-                    Column(Modifier.weight(1f)) {
-                        Text(androidx.compose.ui.res.stringResource(R.string.function_reports), style = MaterialTheme.typography.headlineLarge)
-                        Text(androidx.compose.ui.res.stringResource(R.string.editorial_report_subtitle),
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-            }
             if (loading) item { ReportEmpty(androidx.compose.ui.res.stringResource(R.string.editorial_report_loading), loading = true) }
             else if (reports.isEmpty()) item {
                 ReportEmpty(androidx.compose.ui.res.stringResource(R.string.editorial_report_first))
             }
             items(reports, key = { it.end }) { report ->
                 val interaction = remember { androidx.compose.foundation.interaction.MutableInteractionSource() }
-                Surface(onClick = hapticClick { selectedEnd = report.end }, interactionSource = interaction,
+                Surface(onClick = hapticClick { onSelect(report.end) }, interactionSource = interaction,
                     modifier = Modifier.fillMaxWidth().orbitSharedBounds("report:${report.end}").pressMotion(interaction), shape = DashDesign.section,
                     color = MaterialTheme.colorScheme.surfaceContainerLow) {
                     Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(14.dp)) {
                         Box(Modifier.size(52.dp), contentAlignment = Alignment.Center) {
                             Surface(shape = DashDesign.cookie,
-                                color = if (report.interruptions.isEmpty()) MaterialTheme.colorScheme.primaryContainer
+                                color = if (report.interruptions.isEmpty() && report.availabilityPercent != null) MaterialTheme.colorScheme.primaryContainer
                                 else MaterialTheme.colorScheme.tertiaryContainer) {
-                                Icon(if (report.interruptions.isEmpty()) OrbitSymbols.CheckCircle else OrbitSymbols.CloudOff,
+                                Icon(if (report.interruptions.isEmpty() && report.availabilityPercent != null) OrbitSymbols.CheckCircle else OrbitSymbols.CloudOff,
                                     null, Modifier.padding(13.dp))
                             }
                         }
@@ -185,65 +157,65 @@ fun DailyReportsScreen(modifier: Modifier = Modifier, initialEnd: Long? = null, 
 
 @OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
 @Composable
-private fun DailyReportDetail(report: DailyReport, previous: DailyReport?, modifier: Modifier, onBack: () -> Unit) {
+private fun DailyReportDetail(report: DailyReport, previous: DailyReport?) {
     val outages = remember(report) { DailyInterruptionUi.from(report) }
     var outagesExpanded by rememberSaveable(report.start, report.end) { mutableStateOf(false) }
     var selectedOutage by rememberSaveable(report.start, report.end) { mutableStateOf<Int?>(null) }
     val shownExpanded = outagesExpanded
+    // Reports made before the out-of-range rule keep the labels that describe their numbers.
+    val dishRule = report.outOfRange != null
+    val outagesTitle = stringResource(if (dishRule) R.string.daily_outages else R.string.reports_access_interruptions)
+    val offlineLabel = stringResource(if (dishRule) R.string.daily_offline_time else R.string.editorial_offline_time)
 
-    LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp),
+    LazyColumn(Modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        item {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = hapticClick(action = onBack), modifier = Modifier.padding(top = 6.dp)) {
-                    Icon(OrbitSymbols.ArrowBack, contentDescription = stringResource(R.string.editorial_back_reports))
-                }
-                Spacer(Modifier.weight(1f))
-                ReportExportAction(report)
-            }
+        item("availability") {
             Surface(Modifier.fillMaxWidth().orbitSharedBounds("report:${report.end}"), shape = DashDesign.hero,
                 color = amoledCardColor(MaterialTheme.colorScheme.primaryContainer)) {
                 Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(OrbitSymbols.Assessment, null, Modifier.size(42.dp),
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                    Text(androidx.compose.ui.res.stringResource(R.string.editorial_report_title), style = MaterialTheme.typography.headlineMedium)
-                    Text(telemetryLabel(report.summary), style = MaterialTheme.typography.titleMedium)
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Icon(OrbitSymbols.Assessment, null, Modifier.size(42.dp),
+                            tint = MaterialTheme.colorScheme.onPrimaryContainer)
+                        Spacer(Modifier.weight(1f))
+                        ReportExportAction(report)
+                    }
+                    Text(telemetryLabel(report.summary), Modifier.semantics { heading() }, style = MaterialTheme.typography.headlineSmall)
+                    val availability = report.availabilityPercent
+                    if (availability == null) Text(stringResource(R.string.editorial_availability_none), style = MaterialTheme.typography.titleMedium)
+                    else {
+                        Text("${number(availability, 2)}%", style = MaterialTheme.typography.displayMedium,
+                            fontWeight = FontWeight.Bold)
+                        Text(stringResource(if (dishRule) R.string.daily_availability_note else R.string.editorial_availability_note))
+                    }
                     Text("${dateTime(report.start)} → ${dateTime(report.end)}",
                         style = MaterialTheme.typography.bodySmall)
                     if (report.createdAt - report.end > 15 * 60_000L)
                         Text(stringResource(R.string.reports_generated_late, healthDuration(report.createdAt - report.end)),
                             style = MaterialTheme.typography.labelMedium)
-                    report.availabilityPercent?.let {
-                        Text("${number(it, 2)}%", style = MaterialTheme.typography.displayMedium,
-                            fontWeight = FontWeight.Bold)
-                        Text(androidx.compose.ui.res.stringResource(R.string.editorial_availability_note))
+                    FlowRow(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(R.string.editorial_monitored_time to duration(report.monitoredMs),
+                            (if (dishRule) R.string.daily_online_time else R.string.report_access_available) to duration(report.onlineMs),
+                            R.string.report_samples to report.sampleCount.toString()).forEach { (label, value) ->
+                            Text(stringResource(R.string.health_ui_labeled_value, stringResource(label), value),
+                                style = MaterialTheme.typography.labelMedium)
+                        }
                     }
+                    if (report.monitoredMs < report.end - report.start)
+                        Text(stringResource(if (dishRule) R.string.daily_gap_note else R.string.editorial_report_gap_note), style = MaterialTheme.typography.bodySmall)
                 }
             }
         }
-        item {
-            ReportSection(androidx.compose.ui.res.stringResource(R.string.editorial_report_summary)) {
-                MetricRow(androidx.compose.ui.res.stringResource(R.string.editorial_monitored_time), duration(report.monitoredMs), androidx.compose.ui.res.stringResource(R.string.report_access_available), duration(report.onlineMs))
-                MetricRow(androidx.compose.ui.res.stringResource(R.string.editorial_offline_time), duration(report.offlineMs), androidx.compose.ui.res.stringResource(R.string.editorial_outages), report.interruptions.size.toString())
-                MetricRow(stringResource(R.string.editorial_alerts), report.alerts.size.toString(), stringResource(R.string.report_samples), report.sampleCount.toString())
-                outages.longest?.let { longest ->
-                    Text(stringResource(R.string.reports_longest_at, healthDuration(longest.durationMs), time(longest.start)), style = MaterialTheme.typography.titleMedium)
-                }
-                if (report.monitoredMs < report.end - report.start)
-                    Text(androidx.compose.ui.res.stringResource(R.string.editorial_report_gap_note),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        if (previous != null) item { ComparisonCard(report, previous) }
         item("outages") {
-            if (outages.count == 0) ReportSection(stringResource(R.string.reports_access_interruptions)) {
-                Text(stringResource(R.string.reports_no_interruptions))
-            } else ReportDisclosure(stringResource(R.string.reports_access_interruptions), "daily:${report.start}:${report.end}:outages",
+            if (outages.count == 0) ReportSection(outagesTitle) {
+                Text(stringResource(if (report.availabilityPercent == null) R.string.domain_history_insufficient
+                    else R.string.reports_no_interruptions))
+                if (report.offlineMs > 0) Text(stringResource(R.string.health_ui_labeled_value,
+                    offlineLabel, healthDuration(report.offlineMs)))
+            } else ReportDisclosure(outagesTitle, "daily:${report.start}:${report.end}:outages",
                 icon = OrbitSymbols.CloudOff, expanded = shownExpanded, onExpandedChange = { outagesExpanded = it }, summary = {
                     ReportSummaryGrid(listOf(
                         { ReportSummaryMetric(stringResource(R.string.editorial_outages), outages.count.toString()) },
-                        { ReportSummaryMetric(stringResource(R.string.editorial_offline_time), healthDuration(outages.offlineMs)) },
+                        { ReportSummaryMetric(offlineLabel, healthDuration(outages.offlineMs)) },
                         { ReportSummaryMetric(stringResource(R.string.density_longest), outages.longest?.let { healthDuration(it.durationMs) } ?: "—") },
                         { ReportSummaryMetric(stringResource(R.string.density_latest), outages.rows.lastOrNull()?.let { time(it.start) } ?: "—") }
                     ), minimumWidthDp = 280f)
@@ -252,9 +224,12 @@ private fun DailyReportDetail(report: DailyReport, previous: DailyReport?, modif
         if (shownExpanded) itemsIndexed(outages.rows, key = { index, row -> "outage:${row.start}:${row.end}:$index" }) { index, row ->
             val clock = java.time.Instant.ofEpochMilli(row.start).atZone(java.time.ZoneId.systemDefault())
             val spoken = stringResource(R.string.reports_outage_spoken, clock.hour, clock.minute, reportSpokenDuration(row.durationMs))
-            Surface(onClick = hapticClick { selectedOutage = index }, shape = DashDesign.pill,
+            val interaction = rememberPressSource()
+            // Later sections follow at once, so a leaving row would fade on top of them.
+            Surface(onClick = hapticClick { selectedOutage = index }, interactionSource = interaction, shape = DashDesign.pill,
                 color = MaterialTheme.colorScheme.surfaceContainerLow,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).semantics { contentDescription = spoken }) {
+                modifier = orbitItemFade(leaves = false).fillMaxWidth().pressMotion(interaction, .985f)
+                    .heightIn(min = 48.dp).semantics { contentDescription = spoken }) {
                 Row(Modifier.padding(horizontal = 14.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     Icon(OrbitSymbols.Schedule, null, Modifier.size(18.dp), tint = MaterialTheme.colorScheme.primary)
@@ -266,42 +241,82 @@ private fun DailyReportDetail(report: DailyReport, previous: DailyReport?, modif
                 }
             }
         }
-        item {
-            ReportSection(androidx.compose.ui.res.stringResource(R.string.report_observed_traffic)) {
-                Text(androidx.compose.ui.res.stringResource(R.string.report_traffic_note),
+        report.outOfRange?.takeIf { it.isNotEmpty() }?.let { ranges ->
+            item("out-of-range") {
+                ReportDisclosure(stringResource(R.string.widget_out_of_range), "daily:${report.start}:${report.end}:range", summary = {
+                    DailySummaryLine(stringResource(R.string.daily_out_of_range_total, healthDuration(ranges.sumOf { it.durationMs })))
+                }) {
+                    Text(stringResource(R.string.daily_out_of_range_note), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    ranges.forEach { Text("${time(it.start)} → ${time(it.end)} · ${healthDuration(it.durationMs)}") }
+                }
+            }
+        }
+        // The two outage rules measure different things, so their totals are not compared.
+        if (previous != null && (previous.outOfRange != null) == dishRule) item("comparison") { ComparisonCard(report, previous) }
+        item("traffic") {
+            DailyDisclosure(R.string.report_observed_traffic, report, summary = {
+                if (report.trafficDownload == null && report.trafficUpload == null) DailySummaryLine(stringResource(R.string.report_no_samples))
+                else FlowRow(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    DailySummaryLine(stringResource(R.string.traffic_mean))
+                    DirectionalMetric(true, report.trafficDownload?.let { "${number(it.average)} Mbps" } ?: "—")
+                    DirectionalMetric(false, report.trafficUpload?.let { "${number(it.average)} Mbps" } ?: "—")
+                }
+            }) {
+                Text(stringResource(R.string.report_traffic_note),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
-                MetricStats(androidx.compose.ui.res.stringResource(R.string.report_active_download), report.trafficDownload, "Mbps")
-                MetricStats(androidx.compose.ui.res.stringResource(R.string.report_active_upload), report.trafficUpload, "Mbps")
-                ReportChart(report.trafficChart, androidx.compose.ui.res.stringResource(R.string.report_download_traffic), unit = "Mbps")
+                MetricStats(stringResource(R.string.report_active_download), report.trafficDownload, "Mbps")
+                MetricStats(stringResource(R.string.report_active_upload), report.trafficUpload, "Mbps")
+                ReportChart(report.trafficChart, stringResource(R.string.report_download_traffic), unit = "Mbps")
             }
         }
-        item {
-            ReportSection(androidx.compose.ui.res.stringResource(R.string.traffic_latency)) {
-                MetricStats(androidx.compose.ui.res.stringResource(R.string.editorial_pop_latency), report.latency, "ms", showP95 = true)
-                Text(androidx.compose.ui.res.stringResource(R.string.report_high_latency_time, duration(report.latencyAbove100Ms)))
-                ReportChart(report.latencyChart, androidx.compose.ui.res.stringResource(R.string.traffic_latency), unit = "ms")
+        item("latency") {
+            DailyDisclosure(R.string.traffic_latency, report, summary = { DailySummaryLine(metricMean(report.latency, "ms")) }) {
+                MetricStats(stringResource(R.string.editorial_pop_latency), report.latency, "ms", showP95 = true)
+                Text(stringResource(R.string.report_high_latency_time, duration(report.latencyAbove100Ms)))
+                ReportChart(report.latencyChart, stringResource(R.string.traffic_latency), unit = "ms")
             }
         }
-        item {
-            ReportSection(androidx.compose.ui.res.stringResource(R.string.traffic_loss)) {
-                MetricStats(androidx.compose.ui.res.stringResource(R.string.traffic_loss), report.packetLoss, "%")
-                MetricRow(androidx.compose.ui.res.stringResource(R.string.report_loss_periods), report.packetLossPeriods.toString(),
-                    androidx.compose.ui.res.stringResource(R.string.report_total_time), duration(report.packetLossDurationMs))
-                ReportChart(report.lossChart, androidx.compose.ui.res.stringResource(R.string.traffic_loss), unit = "%")
+        item("loss") {
+            DailyDisclosure(R.string.traffic_loss, report, summary = { DailySummaryLine(metricMean(report.packetLoss, "%")) }) {
+                MetricStats(null, report.packetLoss, "%")
+                MetricRow(stringResource(R.string.report_loss_periods), report.packetLossPeriods.toString(),
+                    stringResource(R.string.report_total_time), duration(report.packetLossDurationMs))
+                ReportChart(report.lossChart, stringResource(R.string.traffic_loss), unit = "%")
                 EventTimelineGraph(report.timeline.filter { it.title == "Perda elevada de pacotes" },
-                    report.start, report.end, androidx.compose.ui.res.stringResource(R.string.report_loss_events))
+                    report.start, report.end, stringResource(R.string.report_loss_events))
             }
         }
-        item {
-            ReportSection(androidx.compose.ui.res.stringResource(R.string.report_fov)) {
-                MetricStats(androidx.compose.ui.res.stringResource(R.string.editorial_obstruction), report.obstruction, "%")
+        item("field-of-view") {
+            DailyDisclosure(R.string.report_fov, report, summary = { DailySummaryLine(metricMean(report.obstruction, "%")) }) {
+                MetricStats(stringResource(R.string.editorial_obstruction), report.obstruction, "%")
                 if (report.obstruction?.maximum?.let { it < 1f } == true)
-                    Text(androidx.compose.ui.res.stringResource(R.string.report_clear_view))
-                ReportChart(report.obstructionChart, androidx.compose.ui.res.stringResource(R.string.editorial_obstruction), unit = "%")
+                    Text(stringResource(R.string.report_clear_view))
+                ReportChart(report.obstructionChart, stringResource(R.string.editorial_obstruction), unit = "%")
             }
         }
-        item {
+        report.dishTelemetry?.let { telemetry ->
+            item("dish-telemetry") {
+                DailyDisclosure(R.string.report_energy_signal, report, summary = {
+                    DailySummaryLine(telemetry.consumptionWh?.let { stringResource(R.string.dish_consumption_observed, it, telemetry.consumptionSeconds) }
+                        ?: stringResource(R.string.dish_telemetry_history))
+                }) {
+                    if (telemetry.snr.isNotEmpty()) {
+                        Text(stringResource(R.string.dish_snr_report_note), style = MaterialTheme.typography.bodySmall)
+                        ReportChart(telemetry.snr, stringResource(R.string.dish_snr_report), unit = "dB")
+                    }
+                    if (telemetry.batteryCharge.isNotEmpty())
+                        ReportChart(telemetry.batteryCharge, stringResource(R.string.dish_battery_percent_plot), unit = "%")
+                    if (telemetry.batteryTemperature.isNotEmpty())
+                        ReportChart(telemetry.batteryTemperature, stringResource(R.string.dish_battery_temperature_plot), unit = "°C")
+                    if (telemetry.batteryCharging.isNotEmpty())
+                        ReportChart(telemetry.batteryCharging, stringResource(R.string.dish_battery_charging_plot), unit = "%")
+                    DishConsumptionReport(telemetry, showEnergy = false)
+                }
+            }
+        }
+        item("hardware") {
             ReportDisclosure(stringResource(R.string.report_hardware), "daily:${report.end}:hardware", summary = {
                 Text(stringResource(R.string.reports_event_count, report.hardwareEvents.size), style = MaterialTheme.typography.labelLarge)
             }) {
@@ -312,18 +327,17 @@ private fun DailyReportDetail(report: DailyReport, previous: DailyReport?, modif
                     color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
-        if (report.alerts.isNotEmpty()) item {
-            ReportDisclosure(stringResource(R.string.report_alerts), "daily:${report.end}:alerts", summary = {
+        item("alerts") {
+            if (report.alerts.isEmpty()) ReportSection(stringResource(R.string.report_alerts)) {
+                Text(stringResource(R.string.report_no_alerts))
+            } else ReportDisclosure(stringResource(R.string.report_alerts), "daily:${report.end}:alerts", summary = {
                 Text(stringResource(R.string.reports_event_count, report.alerts.size), style = MaterialTheme.typography.labelLarge)
             }) {
-                if (report.alerts.isEmpty()) Text(androidx.compose.ui.res.stringResource(R.string.report_no_alerts))
-                else {
-                    EventTimelineGraph(report.alerts, report.start, report.end, androidx.compose.ui.res.stringResource(R.string.report_alert_distribution))
-                    EventBreakdown(report.alerts)
-                }
+                EventTimelineGraph(report.alerts, report.start, report.end, stringResource(R.string.report_alert_distribution))
+                EventBreakdown(report.alerts)
             }
         }
-        if (report.timeline.isNotEmpty()) item {
+        if (report.timeline.isNotEmpty()) item("timeline") {
             ReportDisclosure(stringResource(R.string.function_timeline), "daily:${report.end}:timeline", summary = {
                 Text(stringResource(R.string.reports_event_count, report.timeline.size), style = MaterialTheme.typography.labelLarge)
             }) {
@@ -344,7 +358,7 @@ private fun DailyReportDetail(report: DailyReport, previous: DailyReport?, modif
     }
     selectedOutage?.let { index -> outages.rows.getOrNull(index)?.let { row ->
         androidx.compose.material3.AlertDialog(onDismissRequest = { selectedOutage = null },
-            title = { Text(stringResource(R.string.reports_access_interruptions)) },
+            title = { Text(outagesTitle) },
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     Text(stringResource(R.string.health_ui_labeled_value, stringResource(R.string.reports_start), dateTime(row.start)))
@@ -405,16 +419,29 @@ private fun ReportSection(title: String, content: @Composable ColumnScope.() -> 
 }
 
 @Composable
-private fun MetricStats(title: String, metric: ReportMetric?, unit: String, showP95: Boolean = false) {
-    Text(title, style = MaterialTheme.typography.titleMedium)
-    if (metric == null) Text(androidx.compose.ui.res.stringResource(R.string.report_no_samples), color = MaterialTheme.colorScheme.onSurfaceVariant)
-    else {
-        MetricRow(androidx.compose.ui.res.stringResource(R.string.traffic_mean), "${number(metric.average)} $unit", androidx.compose.ui.res.stringResource(R.string.traffic_median), "${number(metric.median)} $unit")
-        MetricRow(androidx.compose.ui.res.stringResource(R.string.report_minimum), androidx.compose.ui.res.stringResource(R.string.editorial_value_at, "${number(metric.minimum)} $unit", time(metric.minimumAt)),
-            androidx.compose.ui.res.stringResource(R.string.report_maximum), androidx.compose.ui.res.stringResource(R.string.editorial_value_at, "${number(metric.maximum)} $unit", time(metric.maximumAt)))
-        if (showP95 && metric.count >= 20)
-            Text("p95: ${number(metric.p95)} $unit", style = MaterialTheme.typography.labelLarge)
-    }
+private fun DailyDisclosure(title: Int, report: DailyReport, summary: @Composable ColumnScope.() -> Unit,
+    content: @Composable ColumnScope.() -> Unit) =
+    ReportDisclosure(stringResource(title), "daily:${report.end}:$title", summary = summary, content = content)
+
+@Composable
+private fun DailySummaryLine(text: String) = Text(text, style = MaterialTheme.typography.bodyMedium,
+    color = MaterialTheme.colorScheme.onSurfaceVariant)
+
+@Composable
+private fun metricMean(metric: ReportMetric?, unit: String) =
+    if (metric == null) stringResource(R.string.report_no_samples)
+    else stringResource(R.string.health_ui_labeled_value, stringResource(R.string.traffic_mean), "${number(metric.average)} $unit")
+
+/** The mean is in the collapsed summary, which stays visible above these values. */
+@Composable
+private fun MetricStats(title: String?, metric: ReportMetric?, unit: String, showP95: Boolean = false) {
+    if (metric == null) return
+    if (title != null) Text(title, style = MaterialTheme.typography.titleMedium)
+    MetricRow(stringResource(R.string.report_minimum), stringResource(R.string.editorial_value_at, "${number(metric.minimum)} $unit", time(metric.minimumAt)),
+        stringResource(R.string.report_maximum), stringResource(R.string.editorial_value_at, "${number(metric.maximum)} $unit", time(metric.maximumAt)))
+    MetricCell(stringResource(R.string.traffic_median), "${number(metric.median)} $unit", Modifier.fillMaxWidth())
+    if (showP95 && metric.count >= 20)
+        MetricCell(stringResource(R.string.health_p95), "${number(metric.p95)} $unit", Modifier.fillMaxWidth())
 }
 
 @Composable
@@ -601,7 +628,7 @@ private fun ReportOriginLegend(label: String, color: Color) {
 @Composable
 private fun EventTimelineGraph(events: List<ReportMoment>, start: Long, end: Long, description: String) {
     if (events.isEmpty()) {
-        Text("Nenhuma ocorrência neste período.", style = MaterialTheme.typography.bodySmall,
+        Text(stringResource(R.string.report_no_occurrences), style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         return
     }

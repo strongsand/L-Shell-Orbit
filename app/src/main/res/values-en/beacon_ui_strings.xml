@@ -1,0 +1,98 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Role choice and connection -->
+    <string name="beacon_loading">Loading…</string>
+    <string name="beacon_choice_title">How do you want to use Beacon?</string>
+    <string name="beacon_choice_connect_body">Get readings on this phone from a Beacon on your network.</string>
+    <string name="beacon_choice_host_title">Use this device as a Beacon</string>
+    <string name="beacon_choice_host_body">Leave this device recording the dish and see it all on another phone.</string>
+    <string name="beacon_pair_android">Pair Android Beacon</string>
+    <string name="beacon_setup_esp32">Set up ESP32 Beacon</string>
+    <string name="beacon_benefits_title">What Beacon does</string>
+    <!-- Main status -->
+    <string name="beacon_status_attention">Needs attention</string>
+    <string name="beacon_status_offline">No connection</string>
+    <string name="beacon_status_searching">Looking on the network…</string>
+    <string name="beacon_status_waiting">Waiting for data</string>
+    <string name="beacon_synced_ago">Synced %1$s</string>
+    <string name="beacon_not_synced">Not synced yet</string>
+    <string name="beacon_sync_running">Syncing…</string>
+    <string name="beacon_sync_retry">Sync failed. Try again</string>
+    <string name="beacon_host_last_reading">Last reading %1$s</string>
+    <string name="beacon_host_waiting_to_send">%1$s waiting to send</string>
+    <string name="beacon_host_waiting_dish">Waiting for dish readings</string>
+    <!-- Warnings -->
+    <string name="beacon_warn_offline">Beacon not found on the network.</string>
+    <string name="beacon_warn_dish">The Beacon cannot reach the dish.</string>
+    <string name="beacon_warn_dish_host">Readings resume when the dish responds.</string>
+    <string name="beacon_warn_storage">The Beacon cannot store readings.</string>
+    <string name="beacon_warn_storage_low">The Beacon is almost full. Sync to free up space.</string>
+    <string name="beacon_warn_clock">Some readings have no confirmed time.</string>
+    <string name="beacon_warn_notifications">Orbit notifications are blocked.</string>
+    <string name="beacon_warn_battery">Battery saving may pause readings.</string>
+    <string name="beacon_warn_no_antenna">This Beacon sent readings without an antenna ID. They are in “Previous history”.</string>
+    <string name="beacon_action_link_antenna">Link to an antenna</string>
+    <string name="beacon_link_title">Which antenna is this Beacon for?</string>
+    <string name="beacon_link_body">Its next readings without an antenna ID will go to the one you choose.</string>
+    <string name="beacon_link_move">Also move the readings already saved</string>
+    <string name="beacon_link_move_note">Includes all of “Previous history”, not only this Beacon\'s. Turn on only if everything came from the same antenna: it cannot be separated later.</string>
+    <string name="beacon_link_confirm">Link</string>
+    <string name="beacon_action_how_to_fix">See how to fix</string>
+    <string name="beacon_action_battery">Adjust battery</string>
+    <string name="beacon_action_fix_time">Fix time</string>
+    <string name="beacon_action_storage">View storage</string>
+    <string name="beacon_action_wifi">Open Wi-Fi</string>
+    <string name="beacon_action_date">Open date and time</string>
+    <string name="beacon_warnings_fewer">Show less</string>
+    <string name="beacon_help_dish">Check that the dish is powered on and the Beacon is connected to the Starlink Wi-Fi. Collection resumes on its own when the dish responds.</string>
+    <string name="beacon_help_storage">On the Beacon device, check the free space. If it is an ESP32, turn the Beacon off and on. If the problem persists, sync what you can before restoring it in Settings.</string>
+    <!-- Technical details -->
+    <string name="beacon_details_title">Technical details</string>
+    <string name="beacon_copy_diagnostic">Copy diagnostics</string>
+    <string name="beacon_copy_diagnostic_note">The copy leaves out the address, name, tokens and keys.</string>
+    <string name="beacon_copied">Copied</string>
+    <string name="beacon_tap_to_copy">Tap to copy</string>
+    <string name="beacon_group_connection">Connection</string>
+    <string name="beacon_group_data">Data</string>
+    <string name="beacon_group_storage">Storage</string>
+    <string name="beacon_group_device">Device</string>
+    <string name="beacon_discovery_service">Network discovery</string>
+    <string name="beacon_error_detail">Error detail</string>
+    <string name="beacon_error_code">Error code</string>
+    <string name="beacon_pages_confirmed">Confirmed pages (ACK)</string>
+    <string name="beacon_paired_phone">Paired phone</string>
+    <string name="beacon_device_type">Type</string>
+    <string name="beacon_app_version">Orbit version</string>
+    <string name="beacon_storage_used_percent">%1$s (%2$s)</string>
+    <string name="beacon_retention_until_sent">Pending readings stay until sent, as free space allows</string>
+    <string name="beacon_events_none">No events in this session.</string>
+    <string name="beacon_event_repeated">%1$s ×%2$d</string>
+    <!-- Settings -->
+    <string name="beacon_section_sync">Sync</string>
+    <string name="beacon_section_alerts">Alerts</string>
+    <string name="beacon_section_devices">Beacons and devices</string>
+    <string name="beacon_section_advanced">Advanced</string>
+    <string name="beacon_alerts_unavailable">Not available in this version of the app yet.</string>
+    <string name="beacon_mode_unavailable">Not available on this Beacon</string>
+    <string name="beacon_mode_unknown">Could not check the Beacon right now.</string>
+    <string name="beacon_pair_other">Pair another Beacon</string>
+    <string name="beacon_switch_to_host_note">The paired Beacon stays set up.</string>
+    <string name="beacon_switch_to_client_note">Beacon Mode stays as it is.</string>
+    <string name="beacon_protocol_version">Protocol version</string>
+    <plurals name="beacon_age_days">
+        <item quantity="one">%1$d day ago</item>
+        <item quantity="other">%1$d days ago</item>
+    </plurals>
+    <plurals name="beacon_warnings_more">
+        <item quantity="one">+%1$d warning</item>
+        <item quantity="other">+%1$d warnings</item>
+    </plurals>
+    <plurals name="beacon_retention_estimate_days">
+        <item quantity="one">about %1$d day, by capacity</item>
+        <item quantity="other">about %1$d days, by capacity</item>
+    </plurals>
+    <plurals name="beacon_retention_estimate_hours">
+        <item quantity="one">about %1$d hour, by capacity</item>
+        <item quantity="other">about %1$d hours, by capacity</item>
+    </plurals>
+</resources>

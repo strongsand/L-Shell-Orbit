@@ -6,7 +6,7 @@
     <string name="metric_detail_current_disconnected">Dish disconnected</string>
     <string name="metric_detail_current_accessible">Current %1$s, %2$s</string>
     <string name="metric_detail_current_latency_spoken">%1$s milliseconds</string>
-    <string name="metric_detail_current_loss_spoken">%1$s percent packet loss</string>
+    <string name="metric_detail_current_signal_spoken">%1$s percent signal quality</string>
     <string name="metric_detail_current_power_spoken">%1$s watts</string>
     <string name="metric_detail_minutes">%1$d min</string>
     <string name="metric_detail_signal">Signal quality</string>
@@ -18,7 +18,7 @@
     <string name="metric_detail_estimated">Estimated data</string>
     <string name="metric_detail_support_note">Summary based on original readings. Missing intervals do not count as zero.</string>
     <string name="metric_detail_link">Link readings</string>
-    <string name="metric_detail_signal_note">This chart shows packet loss, not signal-to-noise ratio (SNR). The dish reports whether signal exceeds noise but does not provide a continuous SNR series.</string>
+    <string name="metric_detail_signal_note">The dish reports the signal quality percentage. The SNR estimate is limited at 0 and 10 dB.</string>
     <string name="metric_detail_above_noise">Signal above noise</string>
     <string name="metric_detail_current_loss">Current loss</string>
     <string name="metric_detail_obstruction">Obstruction</string>

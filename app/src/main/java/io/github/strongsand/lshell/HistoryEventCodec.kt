@@ -1,19 +1,21 @@
 package io.github.strongsand.lshell
 
+import io.github.strongsand.lshell.core.model.DishPowerOff
 import io.github.strongsand.lshell.core.model.DishState
 import java.util.Locale
 
 internal enum class CanonicalHistoryEventType {
-    CONNECTION_LOST, CONNECTION_RESTORED, ALERT_RAISED, ALERT_RESOLVED, ALERT,
+    CONNECTION_LOST, CONNECTION_RESTORED, LINK_LOST, LINK_RESTORED, ALERT_RAISED, ALERT_RESOLVED, ALERT,
     STATE, STATE_TRANSITION, PACKET_LOSS, LATENCY_PEAK, OBSTRUCTION_PEAK,
     DEVICE_RESTART, ETHERNET_CHANGED, EXTREME_TEST, NORMAL_TEST, DOWNLOAD_PEAK,
-    BEACON, UNKNOWN
+    BEACON, POWER_OFF, UNKNOWN
 }
 
 internal enum class HistoryAlert {
     THERMAL_THROTTLE, THERMAL_SHUTDOWN, POWER_SUPPLY_THERMAL, MOTORS_STUCK,
     MAST_NOT_VERTICAL, SLOW_ETHERNET, NO_ETHERNET, POWER_SAVE, INSTALL_PENDING,
-    UNEXPECTED_LOCATION, HEATING, OBSTRUCTED, PACKET_LOSS
+    UNEXPECTED_LOCATION, HEATING, OBSTRUCTED, PACKET_LOSS,
+    BATTERY_NEAR_TEMP_SHUTDOWN, BATTERY_TEMP_CHARGING_DISABLED, BATTERY_TEMP_CHARGING_CAPPED
 }
 
 internal data class ParsedHistoryEvent(
@@ -23,7 +25,8 @@ internal data class ParsedHistoryEvent(
     val alert: HistoryAlert? = null,
     val state: DishState? = null,
     val fromState: DishState? = null,
-    val toState: DishState? = null
+    val toState: DishState? = null,
+    val powerOff: DishPowerOff? = null
 ) {
     // Unknown text is part of the identity. Never merge unrelated future events.
     val semanticKey: String get() = when (type) {
@@ -33,6 +36,7 @@ internal data class ParsedHistoryEvent(
         CanonicalHistoryEventType.STATE_TRANSITION -> "TRANSITION:${fromState?.name}:${toState?.name}"
         CanonicalHistoryEventType.UNKNOWN, CanonicalHistoryEventType.BEACON,
         CanonicalHistoryEventType.EXTREME_TEST -> "${type.name}:$raw"
+        CanonicalHistoryEventType.POWER_OFF -> "POWER_OFF:${powerOff?.name}"
         else -> type.name
     }
     val alertKey: String get() = alert?.name ?: payload
@@ -45,6 +49,9 @@ internal object HistoryEventCodec {
         fun add(type: CanonicalHistoryEventType, vararg values: String) = values.forEach { put(key(it), type) }
         add(CanonicalHistoryEventType.CONNECTION_LOST, "Conexão perdida", "Conexão com a antena perdida", "Connection lost", "Dish connection lost", "Conexión perdida", "Conexión con la antena perdida")
         add(CanonicalHistoryEventType.CONNECTION_RESTORED, "Conexão restabelecida", "Conexão com a antena restabelecida", "Conexão restaurada", "Connection restored", "Dish connection restored", "Conexión restablecida", "Conexión con la antena restablecida", "Conexión restaurada")
+        // The dish answered and had no link, unlike CONNECTION_LOST: the phone could not reach the dish.
+        add(CanonicalHistoryEventType.LINK_LOST, ReportLabels.LINK_LOST)
+        add(CanonicalHistoryEventType.LINK_RESTORED, ReportLabels.LINK_RESTORED)
         add(CanonicalHistoryEventType.PACKET_LOSS, "Perda elevada de pacotes", "High packet loss", "Pérdida elevada de paquetes")
         add(CanonicalHistoryEventType.LATENCY_PEAK, "Pico de latência", "Latency peak", "Pico de latencia")
         add(CanonicalHistoryEventType.OBSTRUCTION_PEAK, "Maior obstrução", "Highest obstruction", "Mayor obstrucción", "Obstrução")
@@ -70,6 +77,9 @@ internal object HistoryEventCodec {
         add(HistoryAlert.HEATING, "Aquecimento para Derretimento de Gelo Ativo", "IS_HEATING")
         add(HistoryAlert.OBSTRUCTED, "Antena obstruída agora")
         add(HistoryAlert.PACKET_LOSS, "Perda elevada de pacotes na conexão")
+        add(HistoryAlert.BATTERY_NEAR_TEMP_SHUTDOWN, "BATTERY_NEAR_TEMP_SHUTDOWN")
+        add(HistoryAlert.BATTERY_TEMP_CHARGING_DISABLED, "BATTERY_TEMP_CHARGING_DISABLED")
+        add(HistoryAlert.BATTERY_TEMP_CHARGING_CAPPED, "BATTERY_TEMP_CHARGING_CAPPED")
     }
     private val stateAliases = buildMap<String, DishState> {
         DishState.entries.forEach { put(key(it.name), it); put(key(it.displayName), it) }
@@ -87,8 +97,17 @@ internal object HistoryEventCodec {
         "Alert:" to CanonicalHistoryEventType.ALERT_RAISED
     )
 
+    private const val POWER_OFF_PREFIX = "Desligamento informado:"
+    fun powerOffLabel(reason: DishPowerOff) = "$POWER_OFF_PREFIX ${reason.name}"
+
     fun parse(label: String): ParsedHistoryEvent {
         val value = label.trim()
+        if (value.startsWith(POWER_OFF_PREFIX)) {
+            val payload = value.removePrefix(POWER_OFF_PREFIX).trim()
+            DishPowerOff.entries.firstOrNull { it.name == payload }?.let {
+                return ParsedHistoryEvent(CanonicalHistoryEventType.POWER_OFF, label, payload, powerOff = it)
+            }
+        }
         prefixes.firstOrNull { value.startsWith(it.first, ignoreCase = true) }?.let { (prefix, type) ->
             val payload = value.substring(prefix.length).trim()
             return ParsedHistoryEvent(type, label, payload, alertAliases[key(payload)])
@@ -108,14 +127,20 @@ internal object HistoryEventCodec {
         return ParsedHistoryEvent(CanonicalHistoryEventType.UNKNOWN, label)
     }
 
+    fun isBatteryThermal(label: String): Boolean = parse(label).alert in setOf(HistoryAlert.BATTERY_NEAR_TEMP_SHUTDOWN,
+        HistoryAlert.BATTERY_TEMP_CHARGING_DISABLED, HistoryAlert.BATTERY_TEMP_CHARGING_CAPPED)
+
     fun category(label: String): OccurrenceCategory = category(parse(label))
     fun category(event: ParsedHistoryEvent): OccurrenceCategory = when (event.type) {
         CanonicalHistoryEventType.CONNECTION_LOST, CanonicalHistoryEventType.CONNECTION_RESTORED,
+        CanonicalHistoryEventType.LINK_LOST, CanonicalHistoryEventType.LINK_RESTORED,
         CanonicalHistoryEventType.STATE, CanonicalHistoryEventType.STATE_TRANSITION -> OccurrenceCategory.CONNECTION
         CanonicalHistoryEventType.EXTREME_TEST, CanonicalHistoryEventType.NORMAL_TEST -> OccurrenceCategory.TESTS
-        CanonicalHistoryEventType.DEVICE_RESTART, CanonicalHistoryEventType.ETHERNET_CHANGED -> OccurrenceCategory.HARDWARE
+        CanonicalHistoryEventType.DEVICE_RESTART, CanonicalHistoryEventType.POWER_OFF,
+        CanonicalHistoryEventType.ETHERNET_CHANGED -> OccurrenceCategory.HARDWARE
         CanonicalHistoryEventType.ALERT, CanonicalHistoryEventType.ALERT_RAISED, CanonicalHistoryEventType.ALERT_RESOLVED -> when (event.alert) {
             HistoryAlert.THERMAL_THROTTLE, HistoryAlert.THERMAL_SHUTDOWN, HistoryAlert.POWER_SUPPLY_THERMAL,
+            HistoryAlert.BATTERY_NEAR_TEMP_SHUTDOWN, HistoryAlert.BATTERY_TEMP_CHARGING_DISABLED, HistoryAlert.BATTERY_TEMP_CHARGING_CAPPED,
             HistoryAlert.MAST_NOT_VERTICAL, HistoryAlert.MOTORS_STUCK, HistoryAlert.SLOW_ETHERNET, HistoryAlert.NO_ETHERNET -> OccurrenceCategory.HARDWARE
             else -> OccurrenceCategory.QUALITY
         }
@@ -130,14 +155,16 @@ internal object HistoryEventCodec {
         return when (event.type) {
         CanonicalHistoryEventType.PACKET_LOSS -> 3
         CanonicalHistoryEventType.CONNECTION_LOST, CanonicalHistoryEventType.CONNECTION_RESTORED,
+        CanonicalHistoryEventType.LINK_LOST, CanonicalHistoryEventType.LINK_RESTORED,
         CanonicalHistoryEventType.STATE, CanonicalHistoryEventType.STATE_TRANSITION -> 2
         CanonicalHistoryEventType.LATENCY_PEAK -> 1
         else -> if (event.alert == HistoryAlert.PACKET_LOSS) 3 else 0
         }
     }
     fun priority(label: String): Int = when (parse(label).type) {
-        CanonicalHistoryEventType.CONNECTION_LOST -> 4
-        CanonicalHistoryEventType.ALERT, CanonicalHistoryEventType.ALERT_RAISED, CanonicalHistoryEventType.ALERT_RESOLVED -> 3
+        CanonicalHistoryEventType.CONNECTION_LOST, CanonicalHistoryEventType.LINK_LOST -> 4
+        CanonicalHistoryEventType.ALERT, CanonicalHistoryEventType.ALERT_RAISED, CanonicalHistoryEventType.ALERT_RESOLVED,
+        CanonicalHistoryEventType.POWER_OFF -> 3
         CanonicalHistoryEventType.PACKET_LOSS, CanonicalHistoryEventType.LATENCY_PEAK -> 2
         else -> 1
     }

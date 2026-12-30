@@ -2,28 +2,48 @@ package io.github.strongsand.lshell
 
 import android.content.Context
 import android.content.Intent
+import android.os.Looper
 import android.util.AtomicFile
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
+import io.github.strongsand.lshell.beaconprotocol.DishIdentity
+import io.github.strongsand.lshell.core.model.DishySnapshot
 import kotlinx.coroutines.*
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Single process-wide execution state; a service or admitted worker, never a screen, owns the job. */
 internal class ConnectionTestController private constructor(context: Context) {
     private val app = context.applicationContext
     private val file = AtomicFile(File(app.filesDir, "connection_test_execution.json"))
-    private val _state = MutableStateFlow(restore())
+    private val _state = MutableStateFlow(ConnectionTestState())
+    @Volatile private var restored = false
+    private val restoring = AtomicBoolean()
     val state = _state.asStateFlow()
     private var automaticOwner: Pair<Long, Job>? = null
+
+    /**
+     * Reads the last execution from disk, once. [get] does this in the background when called on the
+     * main thread, so a screen first sees the idle state and then the stored one.
+     */
+    fun ensureRestored() {
+        if (restored) return
+        synchronized(this) {
+            if (restored) return
+            _state.compareAndSet(ConnectionTestState(), restore())
+            restored = true
+        }
+    }
 
     /** WorkManager already owns foreground execution; never start a user-only FGS from a worker. */
     @Synchronized fun reserveAutomatic(owner: Job, origin: TestOrigin): Long? {
         if (!BackupGate.beginExecution()) return null
         try {
             require(origin == TestOrigin.SCHEDULED || origin == TestOrigin.SMART)
+            ensureRestored()
             if (automaticOwner != null || !ConnectionTestPresentation.canStart(state.value)) return null
             val now = System.currentTimeMillis()
             val next = ConnectionTestState(id = now, startedAt = now, kind = ConnectionTestKind.NORMAL,
@@ -42,6 +62,7 @@ internal class ConnectionTestController private constructor(context: Context) {
     @Synchronized fun start(kind: ConnectionTestKind, rounds: Int) {
         if (!BackupGate.beginExecution()) return
         try {
+            ensureRestored() // Otherwise a very early tap would replace a stored execution before it is recovered.
             if (automaticOwner != null || !ConnectionTestPresentation.canStart(_state.value)) return
             val now = System.currentTimeMillis()
             if (!NotificationManagerCompat.from(app).areNotificationsEnabled() ||
@@ -94,55 +115,51 @@ internal class ConnectionTestController private constructor(context: Context) {
             update(initial.copy(phase = ConnectionTestPhase.RUNNING))
             onStarted() // Automatic quota is spent only once execution actually reaches RUNNING.
             if (initial.kind == ConnectionTestKind.NORMAL) {
-                val telemetryOwner = "normal-test-latency:$id"
-                val startedAt = System.currentTimeMillis()
-                val result = try {
-                    // Reuse the single shared loop, including when UI is backgrounded.
-                    // The lease exists only for this execution and changes no default cadence.
-                    runtime.acquire(telemetryOwner, 2000L)
-                    normalTestWithLatency(runtime.repository.telemetryFlow, startedAt,
-                        onReading = { reading ->
-                            val current = _state.value
-                            if (current.id == id && current.phase == ConnectionTestPhase.RUNNING &&
-                                (current.liveLatencyMs != reading?.milliseconds || current.liveLatencySampledAt != reading?.sampledAt))
-                                _state.value = current.copy(liveLatencyMs = reading?.milliseconds, liveLatencySampledAt = reading?.sampledAt)
-                        }) { SpeedTestClient.router { publishActivity(id, it) } }
-                } finally {
-                    runtime.release(telemetryOwner)
+                coroutineScope {
+                    // A test started with the app closed has no live reading yet; one answer names the dish.
+                    val dish = async { answeringDish(runtime) }
+                    val result = SpeedTestClient.router { publishActivity(id, it) }
+                    val endedAt = System.currentTimeMillis()
+                    update(state.value.copy(result = result, completed = 1, phase = ConnectionTestPhase.COMPLETED,
+                        endedAt = endedAt, dishId = dish.await()))
                 }
-                update(state.value.copy(result = result, completed = 1, phase = ConnectionTestPhase.COMPLETED,
-                    endedAt = System.currentTimeMillis()))
             } else {
                 repeat(initial.total) { index ->
                     update(state.value.copy(phase = ConnectionTestPhase.RUNNING))
                     val runStarted = System.currentTimeMillis()
                     var roundResult: SpeedTestResult? = null
+                    var snapshot: DishySnapshot? = null
+                    fun telemetry(): TestRoundTelemetry {
+                        snapshot = TestRoundTelemetry.usable(runtime.repository.telemetryFlow.value, runStarted, System.currentTimeMillis())
+                        return TestRoundTelemetry.from(snapshot)
+                    }
                     val run = try {
                         val result = SpeedTestClient.router { publishActivity(id, it) }
                         roundResult = result
                         val elapsed = (System.currentTimeMillis() - runStarted).coerceAtLeast(1L)
-                        val after = runtime.repository.telemetryFlow.value
+                        val after = telemetry()
                         // Unchanged arithmetic from the existing extreme test screen.
                         val averageMbps = (result.downloadMbps + result.uploadMbps).coerceAtLeast(0f)
                         val estimatedBytes = (averageMbps * 1_000_000.0 / 8.0 * elapsed / 1_000.0).toLong()
                         ExtremeRun(index + 1, runStarted, result.downloadMbps, result.uploadMbps,
-                            result.latencyMs ?: after.latency.popPingLatencyMs.takeIf { it > 0f },
-                            after.latency.popPingDropRate * 100f, after.obstruction.obstructionPercentage,
-                            after.state.name, after.alerts.getActiveAlertsList(), elapsed, estimatedBytes,
+                            result.latencyMs ?: after.latencyMs, after.packetLossPercent, after.obstructionPercent,
+                            after.dishState, after.alerts, elapsed, estimatedBytes,
                             downloadMeasured = result.downloadMeasured, uploadMeasured = result.uploadMeasured)
                     } catch (e: CancellationException) { throw e }
                     catch (e: Exception) {
-                        val after = runtime.repository.telemetryFlow.value
+                        val after = telemetry()
                         ExtremeRun(index + 1, runStarted, 0f, 0f,
-                            after.latency.popPingLatencyMs.takeIf { it > 0f },
-                            after.latency.popPingDropRate * 100f, after.obstruction.obstructionPercentage,
-                            after.state.name, after.alerts.getActiveAlertsList(),
+                            after.latencyMs, after.packetLossPercent, after.obstructionPercent,
+                            after.dishState, after.alerts,
                             (System.currentTimeMillis() - runStarted).coerceAtLeast(1L), 0L,
                             failure = e.message ?: app.getString(R.string.test_no_result))
                     }
-                    update(state.value.copy(runs = state.value.runs + run, completed = index + 1, result = roundResult))
-                    withContext(Dispatchers.IO) {
-                        HistoryStore(app).use { it.addReading(runtime.repository.telemetryFlow.value) }
+                    update(state.value.copy(runs = state.value.runs + run, completed = index + 1, result = roundResult,
+                        dishId = state.value.dishId ?: snapshot?.dishId))
+                    // An offline, cached or old snapshot is not a reading of this moment.
+                    snapshot?.let { reading ->
+                        // The round is already saved; a busy history must not fail the whole test.
+                        withContext(Dispatchers.IO) { runCatching { HistoryStore(app).use { it.addReading(reading) } } }
                     }
                     if (index < initial.total - 1) {
                         update(state.value.copy(phase = ConnectionTestPhase.BETWEEN_ROUNDS))
@@ -152,13 +169,13 @@ internal class ConnectionTestController private constructor(context: Context) {
                 val session = ExtremeSession(initial.id, initial.total, initial.startedAt, System.currentTimeMillis(), state.value.runs)
                 withContext(Dispatchers.IO) {
                     ExtremeSessionStore(app).save(session)
-                    HistoryStore(app).use { history ->
+                    runCatching { HistoryStore(app).use { history ->
                         val failed = session.runs.count { it.failure != null }
-                        val peakLoss = session.runs.maxOfOrNull { it.packetLossPercent } ?: 0f
+                        val peakLoss = session.runs.map { it.packetLossPercent }.filter { it.isFinite() }.maxOrNull() ?: 0f
                         history.addEvent("Teste Extremo concluído: ${session.runs.size} testes" +
                             (if (failed > 0) " · $failed sem resultado" else "") +
-                            (if (peakLoss >= 1f) " · perda máxima ${String.format(java.util.Locale.getDefault(), "%.1f", peakLoss)}%" else ""), session.endedAt)
-                    }
+                            (if (peakLoss >= 1f) " · perda máxima ${String.format(java.util.Locale.getDefault(), "%.1f", peakLoss)}%" else ""), session.endedAt, state.value.dishId)
+                    } }
                 }
                 update(state.value.copy(extreme = session, phase = ConnectionTestPhase.COMPLETED, endedAt = session.endedAt))
             }
@@ -169,6 +186,10 @@ internal class ConnectionTestController private constructor(context: Context) {
             withContext(NonCancellable) { terminal(ConnectionTestPhase.FAILED, e.message) }
         }
     }
+    private suspend fun answeringDish(runtime: TelemetryRuntime): String? {
+        val live = runtime.repository.telemetryFlow.value.takeIf { it.isOnline && !it.isFromCache }
+        return (live ?: runtime.repository.queryImmediateSnapshot().takeIf { it.isOnline && !it.isFromCache })?.dishId
+    }
     private suspend fun terminal(phase: ConnectionTestPhase, error: String?) {
         val next = state.value.copy(phase = phase, endedAt = System.currentTimeMillis(), error = error)
         // Preserve completed extreme rounds without fabricating the interrupted round.
@@ -178,8 +199,7 @@ internal class ConnectionTestController private constructor(context: Context) {
         try { update(next) } catch (_: Exception) { _state.value = next }
     }
     private suspend fun update(next: ConnectionTestState) {
-        val value = if (next.phase == ConnectionTestPhase.RUNNING) next
-            else next.copy(liveActivity = SpeedTestActivity.UNKNOWN, liveLatencyMs = null, liveLatencySampledAt = null)
+        val value = if (next.phase == ConnectionTestPhase.RUNNING) next else next.copy(liveActivity = SpeedTestActivity.UNKNOWN)
         withContext(Dispatchers.IO) { save(value) }
         _state.value = value
     }
@@ -192,15 +212,13 @@ internal class ConnectionTestController private constructor(context: Context) {
     private fun save(state: ConnectionTestState) {
         val json = JSONObject().apply {
             put("id", state.id); put("kind", state.kind.name); put("phase", state.phase.name)
-            put("origin", state.origin.name)
+            put("origin", state.origin.name); state.dishId?.let { put("dish_id", it) }
             put("start", state.startedAt); put("end", state.endedAt); put("total", state.total); put("completed", state.completed)
             state.error?.let { put("error", it) }
             state.result?.let { result -> put("result", JSONObject().apply {
                 put("down", result.downloadMbps.toDouble()); put("up", result.uploadMbps.toDouble())
                 put("down_measured", result.downloadMeasured); put("up_measured", result.uploadMeasured)
                 result.latencyMs?.let { put("latency", it.toDouble()) }
-                result.latencySource?.let { put("latency_source", it.name) }
-                result.latencySampledAt?.let { put("latency_sample_time", it) }
             }) }
             if (state.runs.isNotEmpty()) put("extreme", ExtremeSession(state.id, state.total, state.startedAt, state.endedAt, state.runs).executionJson())
         }
@@ -211,6 +229,12 @@ internal class ConnectionTestController private constructor(context: Context) {
         runCatching { TestHistory.save(app, state) }
             .onFailure { if (app.applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE != 0)
                 android.util.Log.w("TestHistory", "Result archive deferred; latest execution preserved") }
+    }
+    /** The stored execution is saved again at every start, so a removed result must leave it as well. */
+    @Synchronized fun forget(ids: Set<String>) {
+        ensureRestored()
+        if (_state.value.active || _state.value.id.toString() !in ids) return
+        file.delete(); _state.value = ConnectionTestState()
     }
     /** Only an empty controller adopts historical terminal details; current results and active jobs win. */
     @Synchronized fun refreshRestoredHistory() {
@@ -231,15 +255,15 @@ internal class ConnectionTestController private constructor(context: Context) {
         }
         val result = json.optJSONObject("result")?.let { SpeedTestResult(it.optDouble("down").toFloat(),
             it.optDouble("up").toFloat(), it.optDouble("latency").takeIf { n -> n.isFinite() }?.toFloat(),
-            it.optBoolean("down_measured", true), it.optBoolean("up_measured", true),
-            testLatencySourceFromJson(it), it.optLong("latency_sample_time").takeIf { n -> n > 0 }) }
+            it.optBoolean("down_measured", true), it.optBoolean("up_measured", true)) }
         val extreme = json.optJSONObject("extreme")?.let(::executionSessionFromJson)
         val stored = ConnectionTestState(json.getLong("id"), ConnectionTestKind.valueOf(json.getString("kind")),
             ConnectionTestPhase.valueOf(json.getString("phase")), json.getLong("start"), json.getLong("end"),
             json.getInt("total"), json.getInt("completed"), result, extreme?.runs.orEmpty(),
             extreme?.takeIf { json.getString("phase") == ConnectionTestPhase.COMPLETED.name }, json.optString("error").takeIf { it.isNotBlank() },
             runCatching { TestOrigin.valueOf(json.getString("origin")) }.getOrDefault(
-                if (json.getString("kind") == ConnectionTestKind.EXTREME.name) TestOrigin.EXTREME else TestOrigin.UNKNOWN))
+                if (json.getString("kind") == ConnectionTestKind.EXTREME.name) TestOrigin.EXTREME else TestOrigin.UNKNOWN),
+            dishId = if (json.isNull("dish_id")) null else DishIdentity.normalize(json.getString("dish_id")))
         ConnectionTestPresentation.recovered(stored, System.currentTimeMillis()).also { if (hasCurrent) save(it) }
     } catch (_: Exception) { ConnectionTestState() }
 
@@ -247,6 +271,11 @@ internal class ConnectionTestController private constructor(context: Context) {
         @Volatile private var instance: ConnectionTestController? = null
         fun get(context: Context): ConnectionTestController = instance ?: synchronized(this) {
             instance ?: ConnectionTestController(context.applicationContext).also { instance = it }
+        }.also { controller ->
+            if (controller.restored) return@also
+            if (Looper.myLooper() != Looper.getMainLooper()) controller.ensureRestored()
+            else if (controller.restoring.compareAndSet(false, true))
+                CoroutineScope(Dispatchers.IO).launch { controller.ensureRestored() }
         }
     }
 }

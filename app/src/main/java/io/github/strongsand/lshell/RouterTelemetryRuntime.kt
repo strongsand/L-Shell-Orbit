@@ -2,6 +2,7 @@ package io.github.strongsand.lshell
 
 import io.github.strongsand.lshell.core.network.grpc.RouterGrpcClient
 import io.github.strongsand.lshell.core.network.grpc.RouterInfo
+import io.github.strongsand.lshell.core.network.grpc.RouterClientInfo
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,8 +24,13 @@ internal data class RouterTelemetryState(
     val info: RouterInfo? = null,
     val refreshing: Boolean = false,
     val error: String? = null,
-    val includesDetails: Boolean = false
-)
+    val includesDetails: Boolean = false,
+    /** Phone time when [info] was received; cleared together with it. */
+    val receivedAt: Long? = null
+) {
+    /** False while the screen can only show readings kept from before. */
+    val detailsLive: Boolean get() = info != null && includesDetails
+}
 
 /** One existing 15-second router cadence shared by visible Home/Router consumers.
  * Home requests only get_status; the Router screen retains its clients/diagnostics.
@@ -34,7 +40,8 @@ internal class RouterTelemetryRuntime(
     private val scope: CoroutineScope,
     private val fetch: suspend (Boolean) -> Result<RouterInfo>,
     private val sendReboot: suspend () -> Result<Unit>,
-    private val intervalMs: Long = 15_000L
+    private val intervalMs: Long = 15_000L,
+    private val fetchCounters: suspend () -> Result<List<RouterClientInfo>> = { Result.success(emptyList()) }
 ) {
     private val lock = Any()
     private val owners = mutableMapOf<Any, Boolean>()
@@ -89,7 +96,7 @@ internal class RouterTelemetryRuntime(
                 // Failure or a successful response without PoE clears the live reading.
                 state.value = RouterTelemetryState(result.getOrNull(), false,
                     result.exceptionOrNull()?.message ?: if (result.isFailure) "Router unavailable" else null,
-                    details)
+                    details, if (result.isSuccess) System.currentTimeMillis() else null)
             }
         }
         result
@@ -100,10 +107,17 @@ internal class RouterTelemetryRuntime(
         sendReboot().also { requestRefresh() }
     }
 
+    suspend fun readClientCounters(): Result<TrafficRouterReading> = transport.withLock {
+        fetchCounters().map { clients ->
+            TrafficRouterReading(System.currentTimeMillis(), android.os.SystemClock.elapsedRealtime(), clients)
+        }
+    }
+
     companion object {
         val shared: RouterTelemetryRuntime by lazy {
             val client = RouterGrpcClient()
-            RouterTelemetryRuntime(CoroutineScope(SupervisorJob() + Dispatchers.IO), client::fetch, client::reboot)
+            RouterTelemetryRuntime(CoroutineScope(SupervisorJob() + Dispatchers.IO), client::fetch, client::reboot,
+                fetchCounters = client::fetchClientCounters)
         }
     }
 }

@@ -18,11 +18,13 @@ import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
@@ -37,17 +39,25 @@ import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 
+internal data class MetricChartHighlight(
+    val intervals: List<MetricTimeViewport>,
+    val label: String,
+    val color: Color,
+)
+
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun MetricDetailChart(series: MetricHistorySeries, title: String, unit: String,
     zone: String? = null, eventMarkers: List<Long> = emptyList(), initialSelectedTime: Long? = null,
+    fixedMaximum: Double? = null, highlight: MetricChartHighlight? = null, showCoverage: Boolean = true,
     selectionContent: (@Composable (MetricHistoryPoint?, Long, () -> Unit) -> Unit)? = null) {
     val palette = MaterialTheme.colorScheme
-    val monochrome = LocalExperience.current.monochrome
     val density = LocalDensity.current
     val rawValues = remember(series) { series.values }
     val truePeak = remember(rawValues) { rawValues.maxOrNull() }
-    val scale = remember(rawValues) { MetricChartScale.from(rawValues) }
+    val scale = remember(rawValues, fixedMaximum) {
+        fixedMaximum?.let { MetricChartScale(it) } ?: MetricChartScale.from(rawValues)
+    }
     val full = remember(series.start, series.end) { MetricTimeViewport(series.start, series.end) }
     val parameters = remember { MetricFocusParameters() }
     val ticks = remember(scale) { scale.ticks }
@@ -75,6 +85,9 @@ internal fun MetricDetailChart(series: MetricHistorySeries, title: String, unit:
     val visible = anchor?.takeIf { dragging || zoom > 1.001f }?.let {
         MetricPrecisionLens.viewport(it, zoom.toDouble(), parameters.minimumWindowMs)
     } ?: full
+    val visibleHighlights = remember(highlight, visible) {
+        highlight?.intervals?.mapNotNull(visible::intersection).orEmpty()
+    }
     val snapScale = if (dragging && targetIntensity > 0 && zoom > 1.1 && widthDp > 0) visible.duration / widthDp else 0.0
     val selected = remember(series, selectedTime, snapTime, snapScale) {
         selectedTime?.let { MetricFocusSnap.inspect(series, it, snapTime, snapScale, parameters) }
@@ -100,8 +113,13 @@ internal fun MetricDetailChart(series: MetricHistorySeries, title: String, unit:
     val nextLabel = stringResource(R.string.metric_detail_next)
     val noReading = stringResource(R.string.metric_detail_gap)
     val pointerTime = selected?.time ?: selectedTime
-    val selectionDescription = selected?.let { chartSelectionDescription(trafficDate(it.time, zone) + " · " + metricInspectionTime(it.time, zone),
-        trafficNumber(it.measurement!!.value) + " " + unit, trafficOrigin(it.measurement.origin)) }
+    val selectionDescription = selected?.let { point ->
+        val reading = chartSelectionDescription(trafficDate(point.time, zone) + " · " + metricInspectionTime(point.time, zone),
+            trafficNumber(point.measurement!!.value) + " " + unit, trafficOrigin(point.measurement.origin))
+        if (highlight != null && highlight.intervals.any { point.time in it.start until it.end }) {
+            "$reading · ${highlight.label}"
+        } else reading
+    }
         ?: selectedTime?.let { metricInspectionTime(it, zone) + ". " + noReading } ?: description
     val pointerFraction = pointerTime?.let { ((it - visible.start).toDouble() / visible.duration).toFloat().coerceIn(0f, 1f) } ?: .5f
     val snapPulse = rememberChartPulse(selected?.time)
@@ -176,7 +194,7 @@ internal fun MetricDetailChart(series: MetricHistorySeries, title: String, unit:
             }
             Text(trafficPeriodDate(series.start, series.end), style = MaterialTheme.typography.labelSmall,
                 color = palette.onSurfaceVariant)
-            Text(stringResource(R.string.metric_detail_coverage, trafficNumber(series.coveragePercent),
+            if (showCoverage) Text(stringResource(R.string.metric_detail_coverage, trafficNumber(series.coveragePercent),
                 trafficShortDuration(series.coveredMs)), style = MaterialTheme.typography.labelMedium)
             if (valid.isEmpty()) {
                 Box(Modifier.fillMaxWidth().heightIn(min = 120.dp), contentAlignment = Alignment.Center) {
@@ -186,25 +204,38 @@ internal fun MetricDetailChart(series: MetricHistorySeries, title: String, unit:
                 Box(Modifier.fillMaxWidth().height(height).onSizeChanged { measuredWidth = it.width }) {
                     // Cached paths never read selection. Moving the crosshair redraws only its overlay.
                     val labelRoom = with(density) { timeRail.toPx() }
-                    val staticPlot = remember(plotted, visible, scale, gutter, labels, palette, monochrome, labelRoom, eventMarkers) {
+                    val highlightColor = highlight?.color
+                    val staticPlot = remember(plotted, visible, scale, gutter, labels, palette, labelRoom,
+                        eventMarkers, visibleHighlights, highlightColor) {
                         Modifier.fillMaxSize().clipToBounds().drawWithCache {
                         val left = gutter.toPx(); val right = maxOf(left + 1, size.width - 8.dp.toPx())
                         val top = maxOf(labelRoom, labels.maxOf { it.size.height } / 2f + 4.dp.toPx())
                         val bottom = size.height - labels.maxOf { it.size.height } / 2f - 4.dp.toPx()
                         fun x(time: Long) = left + ((time - visible.start).toDouble() / visible.duration * (right - left)).toFloat()
                         fun y(value: Double) = bottom - (scale.fraction(value) * (bottom - top)).toFloat()
+                        val highlightArea = if (visibleHighlights.isNotEmpty()) Path().apply {
+                            visibleHighlights.forEach { interval ->
+                                addRect(Rect(x(interval.start), top, x(interval.end), bottom))
+                            }
+                        } else null
                         fun tint(origin: TrafficOrigin) = when (origin) {
                             TrafficOrigin.BEACON -> palette.tertiary
                             TrafficOrigin.MIXED -> palette.secondary
                             else -> palette.primary
                         }
                         val paths = mutableMapOf<Color, Path>()
+                        val isolated = mutableListOf<Pair<Color, Offset>>()
                         plotted.forEachIndexed { index, point ->
                             val value = point.value ?: return@forEachIndexed
                             val before = plotted.getOrNull(index - 1)
+                            val after = plotted.getOrNull(index + 1)
                             val color = tint(point.origin)
-                            if (point.connect && before?.value != null) paths.getOrPut(color) { Path() }.apply {
+                            val connectedBefore = point.connect && before?.value != null
+                            if (connectedBefore && before?.value != null) paths.getOrPut(color) { Path() }.apply {
                                 moveTo(x(before.time), y(before.value)); lineTo(x(point.time), y(value))
+                            }
+                            if (!connectedBefore && (after?.connect != true || after.value == null)) {
+                                isolated += color to Offset(x(point.time), y(value))
                             }
                         }
                         onDrawBehind {
@@ -214,13 +245,17 @@ internal fun MetricDetailChart(series: MetricHistorySeries, title: String, unit:
                                 drawText(labels[index], topLeft = Offset(0f, yy - labels[index].size.height / 2))
                             }
                             clipRect(left = left, top = top, right = right, bottom = bottom) {
-                                paths.forEach { (color, path) ->
-                                    val pattern = if (!monochrome) null else when (color) {
-                                        palette.secondary -> androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(6.dp.toPx(), 3.dp.toPx()))
-                                        palette.tertiary -> androidx.compose.ui.graphics.PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 3.dp.toPx()))
-                                        else -> null
+                                if (highlightArea != null && highlightColor != null) {
+                                    drawPath(highlightArea, highlightColor.copy(alpha = .12f))
+                                }
+                                paths.forEach { (color, path) -> drawPath(path, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round)) }
+                                isolated.forEach { (color, center) -> drawCircle(color, radius = 2.dp.toPx(), center = center) }
+                                if (highlightArea != null && highlightColor != null) {
+                                    clipPath(highlightArea) {
+                                        val stroke = Stroke(3.5.dp.toPx(), cap = StrokeCap.Round)
+                                        paths.values.forEach { path -> drawPath(path, highlightColor, style = stroke) }
+                                        isolated.forEach { (_, center) -> drawCircle(highlightColor, radius = 2.5.dp.toPx(), center = center) }
                                     }
-                                    drawPath(path, color, style = Stroke(2.dp.toPx(), cap = StrokeCap.Round, pathEffect = pattern))
                                 }
                                 // Bounded grouped events: ticks retain timing without covering the series.
                                 eventMarkers.filter { it in visible.start until visible.end }.forEach { time ->
@@ -231,9 +266,10 @@ internal fun MetricDetailChart(series: MetricHistorySeries, title: String, unit:
                         }
                         }
                     }
-                    Box(staticPlot)
+                    Box(Modifier.chartReveal(series.start, series.end).then(staticPlot))
                     Canvas(Modifier.fillMaxSize().clipToBounds().semantics {
-                        contentDescription = "$description $accessHint"
+                        contentDescription = if (highlight != null) "$description ${highlight.label}. $accessHint"
+                            else "$description $accessHint"
                         stateDescription = selectionDescription
                         onClick(label = inspectLabel) { if (selectedTime == null) step(true) else true }
                         customActions = listOf(CustomAccessibilityAction(previousLabel) { step(false) }, CustomAccessibilityAction(nextLabel) { step(true) })
@@ -363,12 +399,22 @@ internal fun MetricDetailChart(series: MetricHistorySeries, title: String, unit:
                     }
                 }
                 val origins = remember(series) { series.points.mapNotNull { it.measurement?.origin }.toSet() }
-                if (TrafficOrigin.BEACON in origins || TrafficOrigin.MIXED in origins) FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
-                    origins.forEach { origin ->
+                val showOrigins = TrafficOrigin.BEACON in origins || TrafficOrigin.MIXED in origins
+                if (showOrigins || highlight != null) FlowRow(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                    if (showOrigins) {
+                        origins.forEach { origin ->
+                            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                                val color = when (origin) { TrafficOrigin.BEACON -> palette.tertiary; TrafficOrigin.MIXED -> palette.secondary; else -> palette.primary }
+                                Surface(Modifier.size(8.dp), shape = DashDesign.pill, color = color) {}
+                                Text(trafficOrigin(origin), style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
+                    if (highlight != null) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            val color = when (origin) { TrafficOrigin.BEACON -> palette.tertiary; TrafficOrigin.MIXED -> palette.secondary; else -> palette.primary }
-                            Surface(Modifier.size(8.dp), shape = DashDesign.pill, color = color) {}
-                            Text(trafficOrigin(origin), style = MaterialTheme.typography.labelMedium)
+                            Surface(Modifier.size(width = 18.dp, height = 4.dp), shape = DashDesign.pill,
+                                color = highlight.color) {}
+                            Text(highlight.label, style = MaterialTheme.typography.labelMedium)
                         }
                     }
                 }

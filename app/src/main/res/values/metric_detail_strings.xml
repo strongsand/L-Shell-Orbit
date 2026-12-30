@@ -6,7 +6,7 @@
     <string name="metric_detail_current_disconnected">Antena desconectada</string>
     <string name="metric_detail_current_accessible">%1$s atual, %2$s</string>
     <string name="metric_detail_current_latency_spoken">%1$s milissegundos</string>
-    <string name="metric_detail_current_loss_spoken">%1$s por cento de perda de pacotes</string>
+    <string name="metric_detail_current_signal_spoken">%1$s por cento de qualidade do sinal</string>
     <string name="metric_detail_current_power_spoken">%1$s watts</string>
     <string name="metric_detail_minutes">%1$d min</string>
     <string name="metric_detail_signal">Qualidade do sinal</string>
@@ -18,7 +18,7 @@
     <string name="metric_detail_estimated">Dados estimados</string>
     <string name="metric_detail_support_note">Resumo com leituras originais. Intervalos sem dados não contam como zero.</string>
     <string name="metric_detail_link">Leitura do enlace</string>
-    <string name="metric_detail_signal_note">Este gráfico mostra perda de pacotes, não a relação sinal-ruído (SNR). A antena informa se o sinal supera o ruído, mas não envia uma série contínua de SNR.</string>
+    <string name="metric_detail_signal_note">A qualidade percentual vem da antena. O SNR é estimado e fica limitado aos extremos de 0 e 10 dB.</string>
     <string name="metric_detail_above_noise">Sinal acima do ruído</string>
     <string name="metric_detail_current_loss">Perda atual</string>
     <string name="metric_detail_obstruction">Obstrução</string>

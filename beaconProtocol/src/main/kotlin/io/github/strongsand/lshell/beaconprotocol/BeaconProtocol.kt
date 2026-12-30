@@ -10,7 +10,7 @@ import javax.crypto.spec.SecretKeySpec
 object BeaconProtocol {
     const val SERVICE_TYPE = "_lshell-beacon._tcp."
     val capabilities = setOf("status", "history_v1", "management_v1", "authenticated_ack_v1",
-        "android_beacon_v1", "absolute_timestamp_v1")
+        "android_beacon_v1", "absolute_timestamp_v1", DishPowerStatus.CAPABILITY)
     fun validId(id: String) = id.matches(Regex("[a-f0-9]{32}|[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}"))
     fun randomHex(bytes: Int) = ByteArray(bytes).also(SecureRandom()::nextBytes)
         .joinToString("") { "%02x".format(it.toInt() and 255) }

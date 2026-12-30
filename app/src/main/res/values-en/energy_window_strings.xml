@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="energy_window_title">Energy use by period</string>
+    <string name="energy_window_last">in the last %1$s</string>
+    <string name="energy_window_coverage">Coverage</string>
+    <string name="energy_window_measured">Measured: %1$s of %2$s</string>
+    <string name="energy_window_partial">Only measured time counts. Actual use in this period may have been higher.</string>
+    <string name="energy_window_empty">No power readings in this period</string>
+    <string name="energy_window_empty_detail">Energy use cannot be calculated without readings. Choose a longer period or keep monitoring on.</string>
+    <string name="energy_window_chart">Power in this period</string>
+    <string name="energy_window_custom_title">Choose period</string>
+    <string name="energy_window_custom_label">Duration</string>
+    <string name="energy_window_custom_limit">From 1 minute to 24 hours</string>
+    <string name="energy_window_hours">Hours</string>
+    <string name="energy_window_apply">Apply</string>
+</resources>

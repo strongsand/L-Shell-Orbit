@@ -5,7 +5,6 @@ import android.appwidget.AppWidgetProviderInfo
 import android.content.ComponentName
 import android.content.Context
 import android.os.Build
-import android.widget.RemoteViews
 import androidx.compose.ui.unit.DpSize
 import androidx.compose.ui.unit.dp
 import androidx.glance.GlanceId
@@ -13,121 +12,85 @@ import androidx.glance.appwidget.GlanceAppWidget
 import androidx.glance.appwidget.SizeMode
 import androidx.glance.appwidget.compose
 import androidx.glance.appwidget.provideContent
-import io.github.strongsand.lshell.beacon.BeaconDevice
-import io.github.strongsand.lshell.beacon.BeaconRuntimeStatus
+import io.github.strongsand.lshell.core.model.DishState
 import io.github.strongsand.lshell.core.network.grpc.DishyGrpcClient
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
-import kotlinx.coroutines.withContext
 
-/** Synthetic, auditable picker/development samples. Never used as live acquisition fallbacks. */
+/** Fixed example for the widget picker. It is never a fallback for a missing reading. */
 internal object OrbitWidgetSamples {
-    const val TIME = 1_791_621_660_000L
-    enum class Obstruction { ZERO, TRACE, LIGHT, RELEVANT, PARTIAL, MISSING, OFFLINE, LOADING }
-    enum class Beacon { HEALTHY, BACKLOG, OFFLINE, NEVER_SYNCED }
-    enum class Report { GOOD, BAD, PARTIAL, EMPTY }
-
-    fun obstruction(sample: Obstruction, context: Context? = null): ObstructionWidgetData {
-        val percent = when (sample) {
-            Obstruction.ZERO -> 0f
-            Obstruction.TRACE -> 0.1f
-            Obstruction.LIGHT -> 5f
-            Obstruction.RELEVANT -> 18f
-            Obstruction.PARTIAL -> 1.5f
-            else -> null
+    fun data(now: Long): OrbitWidgetData {
+        val at = now - 60_000L
+        val start = now - WidgetDropAccumulator.WINDOW_MS
+        val hour = 3_600_000L
+        val drops = listOf(WidgetDrop(start + 6 * hour, start + 6 * hour + 18_000L),
+            WidgetDrop(start + 14 * hour, start + 14 * hour + 72_000L), WidgetDrop(start + 20 * hour, start + 20 * hour + 18_000L))
+        val spans = buildList {
+            var cursor = start
+            drops.forEach { add(WidgetDropSpan(cursor, it.start, false)); add(WidgetDropSpan(it.start, it.end, true)); cursor = it.end }
+            add(WidgetDropSpan(cursor, now, false))
         }
-        val map = if (sample in setOf(Obstruction.MISSING, Obstruction.OFFLINE, Obstruction.LOADING)) null
-        else DishyGrpcClient.ObstructionMapReading(21, 21, List(441) { index ->
-            val x = index % 21
-            val y = index / 21
-            when {
-                sample == Obstruction.PARTIAL && x < 10 -> -1f
-                sample == Obstruction.ZERO -> 1f
-                x > 15 && y in 8..12 -> 0f
-                else -> 1f
-            }
-        }, null, DishyGrpcClient.ObstructionMapReading.ReferenceFrame.UNKNOWN)
-        return ObstructionWidgetData(map, if (map != null && context != null) obstructionBitmap(context, map) else null,
-            obstructionPresentation(percent, map?.let { skyCoverage(it.rows, it.columns, it.usableFractions) },
-                offline = sample == Obstruction.OFFLINE, loading = sample == Obstruction.LOADING),
-            TIME.takeUnless { sample == Obstruction.MISSING || sample == Obstruction.LOADING })
+        val side = 51
+        val cells = List(side * side) { index ->
+            val east = (index % side - 25) / 25f
+            val north = (25 - index / side) / 25f
+            val inside = (east + .05f).let { it * it } / .5f + (north + .2f).let { it * it } / .28f <= 1f
+            when { !inside -> -1f; east > .42f && north < -.42f -> 0f; else -> 1f }
+        }
+        val map = WidgetSkyMap(DishyGrpcClient.ObstructionMapReading(side, side, cells, null,
+            DishyGrpcClient.ObstructionMapReading.ReferenceFrame.EARTH), null, at)
+        return OrbitWidgetData(now, WidgetCache(
+            reading = WidgetReading(at, DishState.CONNECTED, 6.6f, .3f, 20f),
+            obstruction = WidgetObstruction(.1f, false, at), power = WidgetPower(18.4f, at),
+            beacon = BeaconWidgetState(configured = true, pending = 60L, pendingAt = at)), true, map,
+            WidgetDropSummary(start, now, spans, drops, start, now),
+            listOf(12f, 12f, 12f, 16f, 15f, 19f, 21f, 18f, 20f, 24f, 18f, 20f, 16f, 19f, 18f, 20f, 18f, 21f, 18f, 22f, 20f,
+                15f, 16f, 12f, 12f, 18.4f))
     }
-
-    fun beacon(sample: Beacon): BeaconWidgetData {
-        val status = if (sample == Beacon.OFFLINE) null else BeaconRuntimeStatus(
-            device = BeaconDevice("preview-only", "L-Shell Beacon", "", 80),
-            recording = true, dishyAvailable = true,
-            pendingRecords = if (sample == Beacon.BACKLOG) 213L else 0L)
-        return BeaconWidgetData(true, status, TIME.takeUnless { sample == Beacon.NEVER_SYNCED })
-    }
-
-    fun report(sample: Report): ReportWidgetData? = if (sample == Report.EMPTY) null else ReportWidgetData(
-        end = TIME, createdAt = TIME, summary = when (sample) {
-            Report.BAD -> "Foram detectadas interrupções relevantes"
-            Report.PARTIAL -> "O período teve monitoramento parcial"
-            else -> "Conexão estável durante o período monitorado"
-        }, availability = if (sample == Report.BAD) 91.2f else 99.9f,
-        coverage = if (sample == Report.PARTIAL) 45.5f else 98.5f,
-        interruptions = if (sample == Report.BAD) 4 else 0,
-        alerts = if (sample == Report.BAD) 3 else 0, latency = 24f)
 }
 
-/** No extra receiver/provider: this only composes the existing content for the picker. */
-internal class OrbitWidgetPreview(private val destination: OrbitWidgetDestination,
-    private val obstruction: OrbitWidgetSamples.Obstruction = OrbitWidgetSamples.Obstruction.PARTIAL,
-    private val report: OrbitWidgetSamples.Report = OrbitWidgetSamples.Report.GOOD,
-    private val beacon: OrbitWidgetSamples.Beacon = OrbitWidgetSamples.Beacon.HEALTHY
-) : GlanceAppWidget() {
+/** Composes the real widget content for the picker; it is not a registered provider. */
+private class OrbitWidgetPreview(private val kind: OrbitWidgetKind) : GlanceAppWidget() {
     override val sizeMode = SizeMode.Single
     override suspend fun provideGlance(context: Context, id: GlanceId) {
-        val obstructionData = if (destination == OrbitWidgetDestination.OBSTRUCTION)
-            withContext(Dispatchers.Default) { OrbitWidgetSamples.obstruction(obstruction, context) } else null
-        provideContent {
-            when (destination) {
-                OrbitWidgetDestination.OBSTRUCTION -> ObstructionWidgetContent(context, requireNotNull(obstructionData))
-                OrbitWidgetDestination.REPORT -> ReportWidgetContent(context, OrbitWidgetSamples.report(report))
-                OrbitWidgetDestination.BEACON -> BeaconWidgetContent(context, OrbitWidgetSamples.beacon(beacon))
-            }
-        }
+        val data = OrbitWidgetSamples.data(System.currentTimeMillis())
+        provideContent { OrbitWidgetContent(context, kind, data) }
     }
+}
+
+private fun previewSize(kind: OrbitWidgetKind) = when (kind) {
+    OrbitWidgetKind.POWER -> DpSize(180.dp, 180.dp)
+    OrbitWidgetKind.SUMMARY, OrbitWidgetKind.BEACON -> DpSize(360.dp, 84.dp)
+    else -> DpSize(360.dp, 180.dp)
 }
 
 private val previewMutex = Mutex()
-private const val PREVIEW_REVISION = 2
+private const val PREVIEW_REVISION = 4
 
-/** Foreground event only. Platform rate limits may postpone the third preview until a later opening. */
+/** Foreground event only. Android limits the rate, so some previews may wait for a later opening. */
 internal suspend fun publishOrbitWidgetPreviews(context: Context) {
     if (Build.VERSION.SDK_INT < 35) return
     previewMutex.withLock {
         val prefs = context.getSharedPreferences("orbit_widget_previews", Context.MODE_PRIVATE)
         val now = System.currentTimeMillis()
         if (now < prefs.getLong("retry_after", 0L)) return@withLock
-        val key = "$PREVIEW_REVISION:${context.resources.configuration.locales.toLanguageTags()}:" +
-            "${context.resources.configuration.uiMode}:${context.getColor(R.color.widget_primary)}"
+        val key = "$PREVIEW_REVISION:${context.resources.configuration.locales.toLanguageTags()}"
         val manager = AppWidgetManager.getInstance(context)
-        for (destination in OrbitWidgetDestination.entries) {
-            if (prefs.getString(destination.name, null) == key) continue
+        for (entry in orbitWidgets) {
+            if (prefs.getString(entry.kind.name, null) == key) continue
             try {
-                // One canonical size per provider. Compose the real UI, without RPC/DB/identity data.
-                val remoteViews: RemoteViews = OrbitWidgetPreview(destination).compose(context,
-                    size = DpSize(300.dp, 208.dp))
-                val receiver = when (destination) {
-                    OrbitWidgetDestination.OBSTRUCTION -> ObstructionWidgetReceiver::class.java
-                    OrbitWidgetDestination.REPORT -> ReportWidgetReceiver::class.java
-                    OrbitWidgetDestination.BEACON -> BeaconWidgetReceiver::class.java
-                }
-                if (!manager.setWidgetPreview(ComponentName(context, receiver),
-                        AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, remoteViews)) {
+                val views = OrbitWidgetPreview(entry.kind).compose(context, size = previewSize(entry.kind))
+                if (!manager.setWidgetPreview(ComponentName(context, entry.receiver),
+                        AppWidgetProviderInfo.WIDGET_CATEGORY_HOME_SCREEN, views)) {
                     prefs.edit().putLong("retry_after", now + 3_600_000L).apply()
                     break
                 }
-                prefs.edit().putString(destination.name, key).apply()
+                prefs.edit().putString(entry.kind.name, key).apply()
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (_: Exception) {
-                // Picker improvements must not break real updates. XML/image previews remain available.
+                // The XML and image previews remain available.
                 prefs.edit().putLong("retry_after", now + 3_600_000L).apply()
                 break
             }

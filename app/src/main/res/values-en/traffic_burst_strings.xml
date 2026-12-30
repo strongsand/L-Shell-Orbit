@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="traffic_burst_heading">Heavy downloads</string>
+    <string name="traffic_burst_empty">No heavy download activity in this period.</string>
+    <string name="traffic_burst_ongoing">In progress</string>
+    <string name="traffic_burst_summary">Peak %1$s · %2$s · estimated %3$s</string>
+    <string name="traffic_burst_unknown_device">Device unidentified</string>
+    <string name="traffic_burst_one_device">Likely device: %1$s</string>
+    <string name="traffic_burst_two_devices">Likely devices: %1$s</string>
+    <string name="traffic_burst_more">Show more</string>
+    <string name="traffic_burst_identify">Suggest devices</string>
+    <string name="traffic_burst_identify_hint">Uses router counters during this recording. Suggestions are available until the app fully closes or a new recording starts.</string>
+</resources>

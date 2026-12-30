@@ -1,7 +1,6 @@
 package io.github.strongsand.lshell
 
 import android.content.Context
-import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.tween
 import androidx.compose.ui.draw.clipToBounds
@@ -47,6 +46,7 @@ data class ExtremeRun(
     val downloadMbps: Float,
     val uploadMbps: Float,
     val latencyMs: Float?,
+    /** NaN when the dish gave no current reading during the round, like [obstructionPercent]. */
     val packetLossPercent: Float,
     val obstructionPercent: Float,
     val dishState: String,
@@ -57,7 +57,14 @@ data class ExtremeRun(
     val failure: String? = null,
     val downloadMeasured: Boolean? = null,
     val uploadMeasured: Boolean? = null
-)
+) {
+    /** Null when the round failed or that direction was not measured; a measured zero stays zero. */
+    val downloadResult: Float? get() = speedResult(downloadMbps, downloadMeasured)
+    val uploadResult: Float? get() = speedResult(uploadMbps, uploadMeasured)
+
+    private fun speedResult(value: Float, measured: Boolean?): Float? =
+        value.takeIf { failure == null && measured != false && it.isFinite() && it >= 0f }
+}
 
 data class ExtremeSession(val id: Long, val requestedTests: Int, val startedAt: Long,
                           val endedAt: Long, val runs: List<ExtremeRun>)
@@ -173,7 +180,7 @@ fun ExtremeSpeedTestScreen(snapshot: DishySnapshot, modifier: Modifier = Modifie
 @Composable
 fun ExtremeTestHistoryScreen(modifier: Modifier = Modifier, onBack: () -> Unit) {
     val context = LocalContext.current
-    var sessions by remember { mutableStateOf<List<ExtremeSession>>(emptyList()) }
+    var sessions by remember { mutableStateOf<List<ExtremeSession>?>(null) }
     var selected by remember { mutableStateOf<ExtremeSession?>(null) }
     LaunchedEffect(Unit) {
         sessions = withContext(Dispatchers.IO) { ExtremeSessionStore(context).all() }
@@ -182,8 +189,10 @@ fun ExtremeTestHistoryScreen(modifier: Modifier = Modifier, onBack: () -> Unit) 
     else LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
         item { ExtremeHeader(stringResource(R.string.ui_extreme_tests), onBack) }
-        if (sessions.isEmpty()) item { ExtremeEmpty(stringResource(R.string.ui_no_completed_extreme_tests)) }
-        else items(sessions, key = { it.id }) { session ->
+        val loaded = sessions
+        if (loaded == null) item { LinearProgressIndicator(Modifier.fillMaxWidth()) }
+        else if (loaded.isEmpty()) item { ExtremeEmpty(stringResource(R.string.ui_no_completed_extreme_tests)) }
+        else items(loaded, key = { it.id }) { session ->
             val interaction = remember { MutableInteractionSource() }
             Surface(onClick = hapticClick { selected = session }, interactionSource = interaction,
                 modifier = Modifier.fillMaxWidth().pressMotion(interaction, .98f), shape = DashDesign.section,
@@ -195,8 +204,9 @@ fun ExtremeTestHistoryScreen(modifier: Modifier = Modifier, onBack: () -> Unit) 
                     Column(Modifier.weight(1f)) {
                         Text(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(session.startedAt)),
                             style = MaterialTheme.typography.titleMedium)
-                        Text(pluralStringResource(R.plurals.ui_extreme_history_summary, session.runs.size, session.runs.size,
-                            one(session.runs.map { it.downloadMbps }.averageFloat())),
+                        val average = session.runs.mapNotNull { it.downloadResult }.averageOrNull()
+                        Text(if (average == null) pluralStringResource(R.plurals.extreme_history_no_result, session.runs.size, session.runs.size)
+                            else pluralStringResource(R.plurals.ui_extreme_history_summary, session.runs.size, session.runs.size, one(average)),
                             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                     Icon(OrbitSymbols.ChevronRight, null)
@@ -216,6 +226,7 @@ private fun ExtremeResultContent(session: ExtremeSession, modifier: Modifier, on
         total = session.requestedTests, completed = session.runs.size) }
     val resultModel = remember(resultState) { ConnectionTestResultModel.from(resultState) }
     var selectedRun by rememberSaveable(session.id) { mutableIntStateOf(-1) }
+    var runsOpen by rememberSaveable(session.id) { mutableStateOf(false) }
     LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item { ExtremeHeader(androidx.compose.ui.res.stringResource(R.string.test_extreme_result), onBack) }
@@ -239,52 +250,60 @@ private fun ExtremeResultContent(session: ExtremeSession, modifier: Modifier, on
         }
         item { TestResultRates(resultModel.metrics, averages = true) }
         item { TestResultFacts(resultModel.metrics, resultModel.durationSeconds?.let { durationText(it * 1000L) }, averages = true) }
-        item {
-            ExtremeSection(stringResource(R.string.traffic_summary)) {
+        item { ExtremeChart(stringResource(R.string.ui_download_per_test), session.runs.map { it.downloadResult ?: Float.NaN }, "Mbps", session.runs.map { it.timestamp }, selectedRun) { selectedRun = it } }
+        item { ExtremeChart(stringResource(R.string.ui_upload_per_test), session.runs.map { it.uploadResult ?: Float.NaN }, "Mbps", session.runs.map { it.timestamp }, selectedRun) { selectedRun = it } }
+        item { ExtremeChart(stringResource(R.string.ui_latency_per_test), session.runs.map { it.latencyMs ?: Float.NaN }, "ms", session.runs.map { it.timestamp }, selectedRun) { selectedRun = it } }
+        if (stats.lossAverage.isFinite()) item { ExtremeChart(androidx.compose.ui.res.stringResource(R.string.editorial_loss_tests), session.runs.map { it.packetLossPercent }, "%", session.runs.map { it.timestamp }, selectedRun) { selectedRun = it } }
+        item("statistics") {
+            ReportDisclosure(stringResource(R.string.ui_statistics), "extreme:${session.id}:statistics", summary = {
+                Text(stringResource(R.string.extreme_statistics_summary), style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }) {
                 ExtremePair(stringResource(R.string.ui_estimated_download), "≈ ${formatBytes(stats.downloadEstimatedBytes)}",
                     stringResource(R.string.ui_estimated_upload), "≈ ${formatBytes(stats.uploadEstimatedBytes)}")
                 ExtremePair(stringResource(R.string.ui_estimated_total), "≈ ${formatBytes(stats.estimatedBytes)}",
-                    stringResource(R.string.editorial_mean_loss), "${one(stats.lossAverage)}%")
+                    stringResource(R.string.editorial_mean_loss), percent(stats.lossAverage))
                 Text(stringResource(R.string.ui_data_use_is_estimated_from_the_average_throughput_and_duration_of),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        item { ExtremeChart(stringResource(R.string.ui_download_per_test), session.runs.map { if (it.downloadMeasured == false) Float.NaN else it.downloadMbps }, "Mbps", session.runs.map { it.timestamp }, selectedRun) { selectedRun = it } }
-        item { ExtremeChart(stringResource(R.string.ui_upload_per_test), session.runs.map { if (it.uploadMeasured == false) Float.NaN else it.uploadMbps }, "Mbps", session.runs.map { it.timestamp }, selectedRun) { selectedRun = it } }
-        item { ExtremeChart(stringResource(R.string.ui_latency_per_test), session.runs.map { it.latencyMs ?: Float.NaN }, "ms", session.runs.map { it.timestamp }, selectedRun) { selectedRun = it } }
-        item { ExtremeChart(androidx.compose.ui.res.stringResource(R.string.editorial_loss_tests), session.runs.map { it.packetLossPercent }, "%", session.runs.map { it.timestamp }, selectedRun) { selectedRun = it } }
-        item {
-            ExtremeSection(stringResource(R.string.ui_statistics)) {
-                ExtremePair(stringResource(R.string.health_download_median), "${one(stats.downloadMedian)} Mbps", stringResource(R.string.ui_minimum), "${one(stats.downloadMin)} Mbps")
-                ExtremePair(stringResource(R.string.ui_maximum), "${one(stats.downloadMax)} Mbps", stringResource(R.string.ui_standard_deviation), "${one(stats.downloadStdDev)} Mbps")
-                ExtremePair(stringResource(R.string.health_upload_median), "${one(stats.uploadMedian)} Mbps", stringResource(R.string.ui_minimum_upload), "${one(stats.uploadMin)} Mbps")
-                ExtremePair(stringResource(R.string.ui_maximum_upload), "${one(stats.uploadMax)} Mbps", stringResource(R.string.ui_download_range), "${one(stats.downloadRange)} Mbps")
+                ExtremePair(stringResource(R.string.health_download_median), speed(stats.downloadMedian), stringResource(R.string.ui_minimum), speed(stats.downloadMin))
+                ExtremePair(stringResource(R.string.ui_maximum), speed(stats.downloadMax), stringResource(R.string.ui_standard_deviation), speed(stats.downloadStdDev))
+                ExtremePair(stringResource(R.string.health_upload_median), speed(stats.uploadMedian), stringResource(R.string.ui_minimum_upload), speed(stats.uploadMin))
+                ExtremePair(stringResource(R.string.ui_maximum_upload), speed(stats.uploadMax), stringResource(R.string.ui_download_range), speed(stats.downloadRange))
                 stats.latencyP95?.let { ExtremePair(stringResource(R.string.ui_latency_p95), "${one(it)} ms",
                     stringResource(R.string.ui_latency_range), "${one(stats.latencyMin ?: 0f)}–${one(stats.latencyMax ?: 0f)} ms") }
-                ExtremePair(stringResource(R.string.ui_peak_packet_loss), "${one(stats.lossMax)}%", stringResource(R.string.ui_tests_with_packet_loss), stats.testsWithLoss.toString())
+                ExtremePair(stringResource(R.string.ui_peak_packet_loss), percent(stats.lossMax), stringResource(R.string.ui_tests_with_packet_loss), stats.testsWithLoss.toString())
             }
         }
-        items(session.runs, key = { it.index }) { run ->
-            val anomaly = run.downloadMbps < stats.downloadMedian * .60f && session.runs.size >= 5
+        item("rounds") {
+            ReportDisclosure(stringResource(R.string.extreme_rounds), "extreme:${session.id}:rounds",
+                expanded = runsOpen, onExpandedChange = { runsOpen = it }, summary = {
+                    Text(stringResource(R.string.extreme_rounds_summary), style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant)
+                })
+        }
+        if (runsOpen) items(session.runs, key = { it.index }) { run ->
+            val anomaly = session.runs.size >= 5 && run.downloadResult?.let { result ->
+                stats.downloadMedian?.let { result < it * .60f } } == true
             val interaction = remember { MutableInteractionSource() }
             Surface(onClick = hapticClick { selectedRun = if (selectedRun == run.index - 1) -1 else run.index - 1 },
-                interactionSource = interaction, modifier = Modifier.fillMaxWidth().pressMotion(interaction, .98f).animateContentSize(),
+                interactionSource = interaction, modifier = orbitItemFade().fillMaxWidth().pressMotion(interaction, .98f),
                 shape = DashDesign.section,
                 color = if (anomaly) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceContainerLow) {
-                Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(stringResource(R.string.ui_test_number, run.index), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                        Text("${one(run.downloadMbps)} Mbps", style = MaterialTheme.typography.titleMedium)
+                        Text(speed(run.downloadResult), style = MaterialTheme.typography.titleMedium)
                     }
                     if (anomaly) Text(stringResource(R.string.ui_result_significantly_below_the_others),
+                        Modifier.padding(top = 6.dp),
                         style = MaterialTheme.typography.bodySmall)
-                    if (selectedRun == run.index - 1) {
+                    OrbitDisclosureBody(selectedRun == run.index - 1, 6.dp) {
                         run.failure?.let { Text(telemetryLabel(it), color = MaterialTheme.colorScheme.error,
                             style = MaterialTheme.typography.bodyMedium) }
-                        ExtremePair(stringResource(R.string.health_download), "${one(run.downloadMbps)} Mbps", stringResource(R.string.health_upload), "${one(run.uploadMbps)} Mbps")
+                        ExtremePair(stringResource(R.string.health_download), speed(run.downloadResult), stringResource(R.string.health_upload), speed(run.uploadResult))
                         ExtremePair(stringResource(R.string.health_latency), run.latencyMs?.let { "${one(it)} ms" } ?: stringResource(R.string.ui_not_provided),
-                            androidx.compose.ui.res.stringResource(R.string.traffic_loss), "${one(run.packetLossPercent)}%")
-                        ExtremePair(stringResource(R.string.editorial_obstruction), "${one(run.obstructionPercent)}%", stringResource(R.string.ui_duration), durationText(run.durationMs))
+                            androidx.compose.ui.res.stringResource(R.string.traffic_loss), percent(run.packetLossPercent))
+                        ExtremePair(stringResource(R.string.editorial_obstruction), percent(run.obstructionPercent), stringResource(R.string.ui_duration), durationText(run.durationMs))
                         InfoRow(stringResource(R.string.ui_state), storedDishStateLabel(run.dishState))
                         InfoRow(stringResource(R.string.settings_report_time), DateFormat.getTimeInstance(DateFormat.MEDIUM).format(Date(run.timestamp)))
                         InfoRow(stringResource(R.string.ui_estimated_data_use), "≈ ${formatBytes(run.estimatedBytes)}")
@@ -299,42 +318,52 @@ private fun ExtremeResultContent(session: ExtremeSession, modifier: Modifier, on
 }
 
 internal data class ExtremeStats(
-    val downloadAverage: Float, val downloadMedian: Float, val downloadMin: Float, val downloadMax: Float,
-    val downloadRange: Float, val downloadStdDev: Float, val uploadAverage: Float, val uploadMedian: Float,
-    val uploadMin: Float, val uploadMax: Float, val latencyAverage: Float?, val latencyP95: Float?,
-    val latencyMin: Float?, val latencyMax: Float?, val lossAverage: Float, val lossMax: Float,
+    val downloadAverage: Float?, val downloadMedian: Float?, val downloadMin: Float?, val downloadMax: Float?,
+    val downloadRange: Float?, val downloadStdDev: Float?, val uploadAverage: Float?, val uploadMedian: Float?,
+    val uploadMin: Float?, val uploadMax: Float?, val latencyAverage: Float?, val latencyP95: Float?,
+    val latencyMin: Float?, val latencyMax: Float?, /** NaN when no round had a current dish reading. */ val lossAverage: Float, val lossMax: Float,
     val testsWithLoss: Int, val downloadEstimatedBytes: Long, val uploadEstimatedBytes: Long,
-    val estimatedBytes: Long, val quality: ExtremeStabilityGrade
+    val estimatedBytes: Long, val quality: ExtremeStabilityGrade,
+    /** A completed round reported an unusable number, so no stability grade can be claimed. */
+    val invalidSpeed: Boolean = false
 ) {
     companion object {
         fun from(session: ExtremeSession): ExtremeStats {
-            val down = session.runs.map { it.downloadMbps }
-            val up = session.runs.map { it.uploadMbps }
+            // Rounds without a result are absent from every speed statistic, not measured as 0 Mbps.
+            val down = session.runs.mapNotNull { it.downloadResult }
+            val up = session.runs.mapNotNull { it.uploadResult }
             val latency = session.runs.mapNotNull { it.latencyMs }.sorted()
-            val loss = session.runs.map { it.packetLossPercent }
-            val downAvg = down.averageFloat()
-            val std = sqrt(down.map { (it - downAvg).pow(2) }.average()).toFloat()
-            val cv = if (downAvg > 0f) std / downAvg else 1f
+            val loss = session.runs.map { it.packetLossPercent }.filter { it.isFinite() }
+            val lossAverage = loss.averageOrNull() ?: Float.NaN
+            val downAvg = down.averageOrNull()
+            val std = downAvg?.let { mean -> sqrt(down.map { (it - mean).pow(2) }.average()).toFloat() }
+            val cv = if (downAvg != null && std != null && downAvg > 0f) std / downAvg else 1f
+            // A failed round still counts as instability even though it has no speed.
+            val failedOrEmpty = session.runs.any { it.failure != null || it.downloadMbps <= 0f }
             // Objective thresholds: throughput coefficient of variation, packet loss and failed/empty results.
             val quality = when {
-                down.any { it <= 0f } || loss.averageFloat() >= 2f || cv >= .35f -> ExtremeStabilityGrade.UNSTABLE
-                loss.averageFloat() >= 1f || cv >= .20f -> ExtremeStabilityGrade.VARIABLE
-                loss.averageFloat() < .2f && cv < .10f -> ExtremeStabilityGrade.EXCELLENT
+                failedOrEmpty || lossAverage >= 2f || cv >= .35f -> ExtremeStabilityGrade.UNSTABLE
+                lossAverage >= 1f || cv >= .20f -> ExtremeStabilityGrade.VARIABLE
+                lossAverage < .2f && cv < .10f -> ExtremeStabilityGrade.EXCELLENT
                 else -> ExtremeStabilityGrade.GOOD
             }
+            val invalidSpeed = session.runs.any { run -> run.failure == null && (
+                run.downloadMeasured != false && run.downloadResult == null ||
+                run.uploadMeasured != false && run.uploadResult == null) }
             val downloadBytes = session.runs.sumOf {
-                (it.downloadMbps.coerceAtLeast(0f) * 1_000_000.0 / 8.0 * it.durationMs / 1_000.0).toLong()
+                ((it.downloadResult ?: 0f) * 1_000_000.0 / 8.0 * it.durationMs / 1_000.0).toLong()
             }
             val uploadBytes = session.runs.sumOf {
-                (it.uploadMbps.coerceAtLeast(0f) * 1_000_000.0 / 8.0 * it.durationMs / 1_000.0).toLong()
+                ((it.uploadResult ?: 0f) * 1_000_000.0 / 8.0 * it.durationMs / 1_000.0).toLong()
             }
-            return ExtremeStats(downAvg, median(down), down.min(), down.max(), down.max() - down.min(), std,
-                up.averageFloat(), median(up), up.min(), up.max(),
+            return ExtremeStats(downAvg, median(down), down.minOrNull(), down.maxOrNull(),
+                if (down.isEmpty()) null else down.max() - down.min(), std,
+                up.averageOrNull(), median(up), up.minOrNull(), up.maxOrNull(),
                 latency.takeIf { it.isNotEmpty() }?.average()?.toFloat(),
                 latency.takeIf { it.size >= 5 }?.let { it[((it.lastIndex * .95f).toInt()).coerceIn(0, it.lastIndex)] },
-                latency.firstOrNull(), latency.lastOrNull(), loss.averageFloat(), loss.max(),
+                latency.firstOrNull(), latency.lastOrNull(), lossAverage, loss.maxOrNull() ?: Float.NaN,
                 loss.count { it > 0f }, downloadBytes, uploadBytes,
-                session.runs.sumOf { it.estimatedBytes }, quality)
+                session.runs.sumOf { it.estimatedBytes }, quality, invalidSpeed)
         }
     }
 }
@@ -478,12 +507,16 @@ private fun hapticSliderValue(current: Int, update: (Int) -> Unit): (Float) -> U
     else -> MaterialTheme.colorScheme.primaryContainer to MaterialTheme.colorScheme.onPrimaryContainer
 }
 
-private fun List<Float>.averageFloat() = if (isEmpty()) 0f else average().toFloat()
-private fun median(values: List<Float>): Float {
-    if (values.isEmpty()) return 0f
+private fun List<Float>.averageOrNull(): Float? = if (isEmpty()) null else average().toFloat()
+private fun median(values: List<Float>): Float? {
+    if (values.isEmpty()) return null
     val sorted = values.sorted(); val middle = sorted.size / 2
     return if (sorted.size % 2 == 0) (sorted[middle - 1] + sorted[middle]) / 2f else sorted[middle]
 }
+@Composable
+private fun speed(value: Float?): String = value?.let { "${one(it)} Mbps" } ?: stringResource(R.string.extreme_no_result)
+@Composable
+private fun percent(value: Float): String = if (value.isFinite()) "${one(value)}%" else stringResource(R.string.ui_not_provided)
 private fun one(value: Float) = String.format(Locale.getDefault(), "%.1f", value)
 private fun formatBytes(bytes: Long): String = when {
     bytes >= 1_000_000_000L -> String.format(Locale.getDefault(), "%.2f GB", bytes / 1_000_000_000.0)
@@ -496,21 +529,21 @@ private fun durationText(ms: Long): String = when {
     else -> stringResource(R.string.ui_duration_minutes_seconds, ms / 60_000, ms / 1_000 % 60)
 }
 
-private fun ExtremeSession.toJson() = JSONObject().apply {
+internal fun ExtremeSession.toJson() = JSONObject().apply {
     put("id", id); put("requested", requestedTests); put("start", startedAt); put("end", endedAt)
     put("runs", JSONArray().apply { runs.forEach { run -> put(JSONObject().apply {
-        put("index", run.index); put("time", run.timestamp); put("down", run.downloadMbps.toDouble())
-        put("up", run.uploadMbps.toDouble()); put("latency", run.latencyMs?.toDouble() ?: JSONObject.NULL)
-        put("loss", run.packetLossPercent.toDouble()); put("obstruction", run.obstructionPercent.toDouble())
+        put("index", run.index); put("time", run.timestamp); putFinite("down", run.downloadMbps)
+        putFinite("up", run.uploadMbps); putFinite("latency", run.latencyMs)
+        putFinite("loss", run.packetLossPercent); putFinite("obstruction", run.obstructionPercent)
         put("state", run.dishState); put("alerts", JSONArray(run.alerts)); put("duration", run.durationMs)
-        put("bytes", run.estimatedBytes); put("power", run.powerWatts?.toDouble() ?: JSONObject.NULL)
+        put("bytes", run.estimatedBytes); putFinite("power", run.powerWatts)
         put("failure", run.failure ?: JSONObject.NULL)
         put("download_measured", run.downloadMeasured ?: JSONObject.NULL)
         put("upload_measured", run.uploadMeasured ?: JSONObject.NULL)
     }) } })
 }
 
-private fun sessionFromJson(json: JSONObject): ExtremeSession {
+internal fun sessionFromJson(json: JSONObject): ExtremeSession {
     val array = json.getJSONArray("runs")
     require(array.length() > 0) { "Sessão sem resultados" }
     val runs = (0 until array.length()).map { i -> array.getJSONObject(i) }.map { run ->

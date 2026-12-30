@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="beacon_mode_title">Modo de funcionamiento</string>
+    <string name="beacon_mode_starlink">Monitoreo de Starlink</string>
+    <string name="beacon_mode_energy">Monitoreo energético</string>
+    <string name="beacon_mode_complete">Monitoreo completo</string>
+    <string name="beacon_mode_no_sensor">No hay un sensor físico configurado y disponible. Los modos de energía siguen desactivados.</string>
+    <string name="beacon_mode_confirming">Esperando que el Beacon confirme el modo aplicado…</string>
+    <string name="beacon_mode_failed">No se pudo confirmar el cambio. Actualiza el estado del Beacon antes de volver a intentarlo.</string>
+    <string name="power_mode_disabled">Monitoreo energético desactivado</string>
+    <string name="power_sensor_unconfigured">Sensor sin configurar</string>
+    <string name="power_sensor_absent">Sensor ausente</string>
+    <string name="beacon_mode_refresh">Actualizar estado del Beacon</string>
+    <string name="power_mode_refresh_help">Actualizaciones cada 5 segundos mientras esta página esté visible. Con la energía desactivada, solo se comprueba el estado del Beacon cada 30 segundos.</string>
+</resources>

@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="last_reading_at">Última leitura · %1$s</string>
+    <string name="health_check_attention">Precisa de atenção</string>
+    <string name="health_check_items">Itens verificados</string>
+    <string name="health_check_cached">A antena não está respondendo agora. Estes valores podem ter mudado.</string>
+    <string name="alignment_no_reading">Sem leitura da antena. Tentando novamente…</string>
+    <string name="alignment_paused">Sem leitura da antena. Mostrando a última posição, de %1$s.</string>
+    <string name="alignment_paused_help">A orientação volta quando a antena responder.</string>
+    <string name="extreme_no_result">Sem resultado</string>
+    <plurals name="extreme_history_no_result">
+        <item quantity="one">%1$d teste · sem resultado de velocidade</item>
+        <item quantity="other">%1$d testes · sem resultado de velocidade</item>
+    </plurals>
+    <string name="outages_low_coverage">Sem monitoramento suficiente neste período</string>
+    <string name="outages_monitored_time">Tempo monitorado</string>
+    <string name="function_about_traffic">Download, upload e gravação de sessões</string>
+    <string name="function_about_history">O que aconteceu e quando</string>
+    <string name="function_about_reports">Resumo do dia, da semana e do mês</string>
+    <string name="function_about_outages">Quando caiu e por quanto tempo</string>
+    <string name="function_about_health">Mastro, cabo e visão do céu</string>
+    <string name="function_about_energy">Consumo de hoje e potência da antena</string>
+    <string name="function_about_alignment">Ajuda para apontar a antena</string>
+    <string name="function_about_speed">Teste normal ou extremo</string>
+    <string name="function_about_scheduled">Testes em horários definidos</string>
+    <string name="function_about_smart">Testes quando a conexão está ociosa</string>
+    <string name="function_about_results">Resultados normais, automáticos e extremos</string>
+    <string name="function_about_beacon">Coleta de dados com o app fechado</string>
+    <string name="function_about_settings">Tema, monitoramento, relatórios e backup</string>
+    <string name="speed_test_again">Testar de novo</string>
+    <string name="router_technical_summary">IPs, versões e inicializações</string>
+    <string name="router_latency_dish">Latência até a antena</string>
+    <string name="router_latency_pop">Latência até o POP</string>
+    <string name="router_boots">Inicializações</string>
+    <string name="router_alerts">Alertas</string>
+    <string name="antenna_technical_summary">Equipamento, orientação, sinal e eventos</string>
+    <string name="home_loss_detected">Perda de pacotes detectada</string>
+    <string name="home_equipment_summary">Tempo ligado, versões e Ethernet</string>
+    <string name="health_latency_readings">Leituras de latência: %1$d</string>
+    <string name="report_no_occurrences">Nenhuma ocorrência neste período.</string>
+    <string name="report_energy_signal">Sinal e energia</string>
+    <string name="extreme_statistics_summary">Consumo estimado, medianas, extremos e perda</string>
+    <string name="extreme_rounds">Rodadas</string>
+    <string name="extreme_rounds_summary">Resultado de cada rodada</string>
+</resources>

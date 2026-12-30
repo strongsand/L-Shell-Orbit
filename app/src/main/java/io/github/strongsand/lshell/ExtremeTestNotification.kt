@@ -45,10 +45,7 @@ internal object ExtremeTestNotificationModel {
         ?.let { ExtremeStats.from(it) }
 
     fun qualityLabel(stats: ExtremeStats): Int {
-        if (ConnectionTestPresentation.valid(stats.downloadAverage) == null ||
-            ConnectionTestPresentation.valid(stats.uploadAverage) == null ||
-            ConnectionTestPresentation.valid(stats.downloadStdDev) == null ||
-            !stats.lossAverage.isFinite() || stats.lossAverage !in 0f..100f) {
+        if (stats.invalidSpeed || !stats.lossAverage.isFinite() || stats.lossAverage !in 0f..100f) {
             return R.string.test_done
         }
         return stats.quality.label()

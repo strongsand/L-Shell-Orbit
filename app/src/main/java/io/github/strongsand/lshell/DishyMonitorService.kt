@@ -6,6 +6,8 @@ import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
@@ -15,6 +17,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import io.github.strongsand.lshell.core.model.DishState
 import io.github.strongsand.lshell.core.model.DishySnapshot
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -30,6 +33,7 @@ class DishyMonitorService : Service() {
         const val ACTION_START = "io.github.strongsand.lshell.monitor.START"
         const val ACTION_STOP = "io.github.strongsand.lshell.monitor.STOP"
         const val ACTION_TEST = "io.github.strongsand.lshell.monitor.TEST"
+        const val ACTION_RESUME = "io.github.strongsand.lshell.monitor.RESUME"
         private const val CHANNEL_MONITOR = "dish_monitor"
         private const val CHANNEL_ALERT = "dish_alert"
         private const val CHANNEL_ALERT_SILENT = "dish_alert_silent"
@@ -37,6 +41,16 @@ class DishyMonitorService : Service() {
 
         fun start(context: android.content.Context) {
             ContextCompat.startForegroundService(context, Intent(context, DishyMonitorService::class.java).setAction(ACTION_START))
+        }
+
+        /** Brings back a monitor the user left enabled; an already running one is left alone. */
+        fun resumeIfEnabled(context: android.content.Context) {
+            if (!MonitorPreferences.enabled(context)) return
+            try {
+                ContextCompat.startForegroundService(context, Intent(context, DishyMonitorService::class.java).setAction(ACTION_RESUME))
+            } catch (e: RuntimeException) { // Android 12+ may refuse a background start; opening the app tries again.
+                MonitorPreferences.reportFailure(context, e.message ?: e.javaClass.simpleName)
+            }
         }
 
         fun stop(context: android.content.Context) {
@@ -48,11 +62,17 @@ class DishyMonitorService : Service() {
         }
     }
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // START_STICKY would turn an uncaught failure into a crash loop, so it is reported instead.
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + CoroutineExceptionHandler { _, e ->
+        MonitorPreferences.reportFailure(this, e.message ?: e.javaClass.simpleName)
+    })
     private val runtime by lazy { TelemetryRuntime.get(applicationContext) }
-    private lateinit var history: HistoryStore
+    // Opened by the first event on the IO dispatcher, where a storage failure is handled.
+    private val historyDelegate = lazy { HistoryStore(applicationContext) }
+    private val history by historyDelegate
     private var pollingJob: Job? = null
     private var notificationJob: Job? = null
+    private var batteryAlertJob: Job? = null
     private var seenOnlineForNotification = false
     private var lastOnline: Boolean? = null
     private val notificationManager by lazy { getSystemService(NotificationManager::class.java) }
@@ -61,63 +81,75 @@ class DishyMonitorService : Service() {
 
     override fun onCreate() {
         super.onCreate()
-        history = HistoryStore(this)
         createChannels()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.action == ACTION_STOP || !MonitorPreferences.enabled(this)) {
-            MonitorPreferences.setEnabled(this, false)
-            pollingJob?.cancel()
-            notificationJob?.cancel()
-            stopForeground(STOP_FOREGROUND_REMOVE)
-            stopSelf()
-            return START_NOT_STICKY
-        }
-
-        val notification = monitorNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(MONITOR_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
-        } else {
-            startForeground(MONITOR_NOTIFICATION_ID, notification)
-        }
-        if (intent?.action == ACTION_TEST) {
+        val action = intent?.action
+        val command = MonitorCommandPolicy.decide(action, MonitorPreferences.enabled(this), pollingJob?.isActive == true)
+        // Everything except STOP arrives through startForegroundService, which requires this call even
+        // when the service is about to stop.
+        val foreground = action == ACTION_STOP || enterForeground()
+        if (foreground && action == ACTION_TEST)
             showAlerts(setOf(getString(R.string.ui_notification_test_ok)), test = true)
-            if (pollingJob?.isActive == true) return START_STICKY
+        if (command == MonitorCommand.STOP || command == MonitorCommand.TEST_AND_STOP) {
+            MonitorPreferences.setEnabled(this, false)
+            return stopMonitoring()
         }
+        // Refused by the system: the preference stays on and the next app launch resumes the monitor.
+        if (!foreground) return stopMonitoring()
+        if (command == MonitorCommand.KEEP_RUNNING) return START_STICKY
 
         pollingJob?.cancel()
         notificationJob?.cancel()
+        batteryAlertJob?.cancel()
+        batteryAlertJob = scope.launch {
+            val lastNotified = mutableMapOf<String, Long>()
+            runtime.batteryAlerts.collect { events ->
+                val now = android.os.SystemClock.elapsedRealtime()
+                val alerts = events.map { it.alert.name }.distinct().filter {
+                    lastNotified[it]?.let { at -> now - at >= 300_000L } ?: true
+                }.toSet()
+                if (alerts.isNotEmpty()) {
+                    alerts.forEach { lastNotified[it] = now }
+                    showAlerts(alerts)
+                }
+            }
+        }
         runtime.acquire(TelemetryLeases.MONITOR, MonitorPreferences.intervalSeconds(this) * 1000L)
         pollingJob = scope.launch {
-            var nextCheckAt = 0L
-            runtime.repository.telemetryFlow.collect { snapshot ->
-                val now = System.currentTimeMillis()
-                if (snapshot.timestamp == 0L || now < nextCheckAt) return@collect
-                nextCheckAt = now + MonitorPreferences.intervalSeconds(this@DishyMonitorService) * 1000L
+            runtime.repository.telemetryFlow.collectMonitorChecks(
+                intervalMs = { MonitorPreferences.intervalSeconds(this@DishyMonitorService) * 1000L },
+                elapsed = android.os.SystemClock::elapsedRealtime
+            ) { snapshot ->
                 try {
                     if (snapshot.isOnline && !snapshot.isFromCache) {
-                        if (lastOnline == false) history.addEvent("Conexão com a antena restabelecida")
+                        val dish = snapshot.dishId
+                        val knownDish = MonitorPreferences.alertDish(this@DishyMonitorService)
+                        // Another antenna restored nothing and resolved no alert of the previous one.
+                        val otherDish = dish != null && knownDish != null && dish != knownDish
+                        if (dish != null && dish != knownDish) MonitorPreferences.setAlertDish(this@DishyMonitorService, dish)
+                        val restored = lastOnline == false && !otherDish
                         lastOnline = true
                         MonitorPreferences.reportSuccess(this@DishyMonitorService)
                         val active = activeConditions(snapshot)
-                        val previousAlerts = MonitorPreferences.lastAlerts(this@DishyMonitorService)
+                        val previousAlerts = if (otherDish) emptySet() else MonitorPreferences.lastAlerts(this@DishyMonitorService)
                         val newAlerts = active - previousAlerts
                         val resolvedAlerts = previousAlerts - active
                         MonitorPreferences.setLastAlerts(this@DishyMonitorService, active)
-                        if (newAlerts.isNotEmpty()) {
-                            newAlerts.forEach { history.addEvent("Alerta: $it", snapshot.timestamp) }
-                            showAlerts(newAlerts)
-                        }
-                        resolvedAlerts.forEach { history.addEvent("Alerta resolvido: $it", snapshot.timestamp) }
+                        if (newAlerts.isNotEmpty()) showAlerts(newAlerts) // A storage failure must not silence the notification.
+                        saveEvents((if (restored) listOf("Conexão com a antena restabelecida" to System.currentTimeMillis()) else emptyList()) +
+                            newAlerts.map { "Alerta: $it" to snapshot.timestamp } +
+                            resolvedAlerts.map { "Alerta resolvido: $it" to snapshot.timestamp }, dish)
                     } else {
                         MonitorPreferences.reportFailure(this@DishyMonitorService,
                             snapshot.errorMessage ?: "Sem resposta da antena")
-                        if (lastOnline == true) {
-                            history.addEvent("Conexão com a antena perdida")
-                            showAlerts(setOf("Conexão com a antena perdida"))
-                        }
+                        val lost = lastOnline == true
                         lastOnline = false
+                        if (lost) {
+                            showAlerts(setOf("Conexão com a antena perdida"))
+                            saveEvents(listOf("Conexão com a antena perdida" to System.currentTimeMillis()), snapshot.dishId)
+                        }
                     }
                 } catch (e: CancellationException) { throw e }
                 catch (e: Exception) {
@@ -141,6 +173,34 @@ class DishyMonitorService : Service() {
             }
         }
         return START_STICKY
+    }
+
+    /** One failed write does not discard the other events; the failure is still reported. */
+    private fun saveEvents(events: List<Pair<String, Long>>, dishId: String?) {
+        events.mapNotNull { (label, at) -> runCatching { history.addEvent(label, at, dishId) }.exceptionOrNull() }
+            .firstOrNull()?.let { throw it }
+    }
+
+    private fun enterForeground(): Boolean = try {
+        val notification = monitorNotification()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(MONITOR_NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+        } else {
+            startForeground(MONITOR_NOTIFICATION_ID, notification)
+        }
+        true
+    } catch (e: RuntimeException) { // ForegroundServiceStartNotAllowedException (12+) or a missing prerequisite (14+).
+        MonitorPreferences.reportFailure(this, e.message ?: e.javaClass.simpleName)
+        false
+    }
+
+    private fun stopMonitoring(): Int {
+        pollingJob?.cancel()
+        notificationJob?.cancel()
+        batteryAlertJob?.cancel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+        return START_NOT_STICKY
     }
 
     private fun activeConditions(snapshot: DishySnapshot): Set<String> = buildSet {
@@ -233,7 +293,14 @@ class DishyMonitorService : Service() {
         pollingJob?.cancel()
         scope.cancel()
         runtime.release(TelemetryLeases.MONITOR)
-        if (this::history.isInitialized) history.close()
+        if (historyDelegate.isInitialized()) history.close()
         super.onDestroy()
+    }
+}
+
+/** The monitor is a user setting, so it comes back after a reboot or an app update. */
+class MonitorResumeReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) {
+        if (MonitorCommandPolicy.resumesAfter(intent?.action)) DishyMonitorService.resumeIfEnabled(context)
     }
 }

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="energy_window_title">Consumo por período</string>
+    <string name="energy_window_last">nos últimos %1$s</string>
+    <string name="energy_window_coverage">Cobertura</string>
+    <string name="energy_window_measured">Medido: %1$s de %2$s</string>
+    <string name="energy_window_partial">Só o tempo medido entra no consumo. O consumo real do período pode ter sido maior.</string>
+    <string name="energy_window_empty">Sem leituras de potência neste período</string>
+    <string name="energy_window_empty_detail">Sem medições não dá para calcular o consumo. Escolha um período maior ou mantenha o monitoramento ativo.</string>
+    <string name="energy_window_chart">Potência no período</string>
+    <string name="energy_window_custom_title">Escolher período</string>
+    <string name="energy_window_custom_label">Duração</string>
+    <string name="energy_window_custom_limit">De 1 minuto a 24 horas</string>
+    <string name="energy_window_hours">Horas</string>
+    <string name="energy_window_apply">Aplicar</string>
+</resources>

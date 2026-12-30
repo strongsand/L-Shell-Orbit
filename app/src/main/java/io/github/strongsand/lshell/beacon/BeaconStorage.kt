@@ -1,9 +1,10 @@
 package io.github.strongsand.lshell.beacon
 
 import android.content.Context
+import android.content.SharedPreferences
 
-class BeaconPreferences(context: Context) : BeaconSyncCursor {
-    private val prefs = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+class BeaconPreferences internal constructor(private val prefs: SharedPreferences) : BeaconSyncCursor {
+    constructor(context: Context) : this(context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE))
 
     override fun pairedBeacon(): PairedBeacon? {
         val id = prefs.getString(KEY_ID, null) ?: return null
@@ -32,6 +33,7 @@ class BeaconPreferences(context: Context) : BeaconSyncCursor {
             .putString(KEY_ALIAS, beacon.keyAlias)
             .putLong(KEY_PAIRED_AT, beacon.pairedAtMillis)
             .putLong(KEY_LAST_SEQUENCE, beacon.lastSyncedSequence)
+            .putString(KEY_LAST_SEQUENCE_BEACON, beacon.device.id)
             .apply()
     }
 
@@ -50,7 +52,9 @@ class BeaconPreferences(context: Context) : BeaconSyncCursor {
     }
 
     fun saveConfiguredBeacon(device: BeaconDevice) {
+        val cursorOwner = cursorBeacon() ?: device.id // A cursor saved before it had an owner belongs to the current Beacon.
         prefs.edit()
+            .apply { if (prefs.contains(KEY_LAST_SEQUENCE)) putString(KEY_LAST_SEQUENCE_BEACON, cursorOwner) }
             .putString(KEY_CONFIGURED_ID, device.id)
             .putString("configured_implementation", device.implementation)
             .putStringSet("configured_capabilities", device.capabilities)
@@ -62,13 +66,22 @@ class BeaconPreferences(context: Context) : BeaconSyncCursor {
             .apply()
     }
 
-    override fun setLastSyncedSequence(sequence: Long) { prefs.edit()
-        .putLong(KEY_LAST_SEQUENCE, sequence).putLong(KEY_LAST_SYNC_AT, System.currentTimeMillis()).apply()
+    private fun cursorBeacon(): String? = prefs.getString(KEY_LAST_SEQUENCE_BEACON, null)
+        ?: prefs.getString(KEY_CONFIGURED_ID, null) ?: prefs.getString(KEY_ID, null)
+    override fun setLastSyncedSequence(beaconId: String, sequence: Long) { prefs.edit()
+        .putLong(KEY_LAST_SEQUENCE, sequence).putString(KEY_LAST_SEQUENCE_BEACON, beaconId)
+        .putLong(KEY_LAST_SYNC_AT, System.currentTimeMillis()).apply()
     }
-    override fun lastSyncedSequence(): Long = prefs.getLong(KEY_LAST_SEQUENCE, 0L).coerceAtLeast(0L)
-    fun confirmDiscardThrough(sequence: Long) {
-        require(sequence > lastSyncedSequence())
-        check(prefs.edit().putLong(KEY_LAST_SEQUENCE, sequence).commit())
+    override fun lastSyncedSequence(beaconId: String): Long =
+        if (cursorBeacon() != beaconId) 0L else prefs.getLong(KEY_LAST_SEQUENCE, 0L).coerceAtLeast(0L)
+    fun confirmDiscardThrough(beaconId: String, sequence: Long) {
+        require(sequence > lastSyncedSequence(beaconId))
+        check(prefs.edit().putLong(KEY_LAST_SEQUENCE, sequence).putString(KEY_LAST_SEQUENCE_BEACON, beaconId).commit())
+    }
+    /** Removes what a late ACK of a forgotten Beacon saved, unless it was configured again meanwhile. */
+    fun clearCursor(beaconId: String) {
+        if (cursorBeacon() != beaconId || (configuredBeacon() ?: pairedBeacon()?.device)?.id == beaconId) return
+        prefs.edit().remove(KEY_LAST_SEQUENCE).remove(KEY_LAST_SEQUENCE_BEACON).remove(KEY_LAST_SYNC_AT).commit()
     }
     fun lastSyncAtMillis(): Long? = prefs.getLong(KEY_LAST_SYNC_AT, 0L).takeIf { it > 0L }
 
@@ -99,7 +112,7 @@ class BeaconPreferences(context: Context) : BeaconSyncCursor {
     fun clearPairing() {
         prefs.edit().remove(KEY_ID).remove(KEY_NAME).remove(KEY_HOST).remove(KEY_PORT)
             .remove(KEY_FIRMWARE).remove(KEY_ALIAS).remove(KEY_PAIRED_AT).remove(KEY_LAST_SEQUENCE)
-            .remove(KEY_LAST_SYNC_AT)
+            .remove(KEY_LAST_SEQUENCE_BEACON).remove(KEY_LAST_SYNC_AT)
             .remove(KEY_CONFIGURED_ID).remove(KEY_CONFIGURED_NAME).remove(KEY_CONFIGURED_HOST)
             .remove(KEY_CONFIGURED_PORT).remove(KEY_CONFIGURED_FIRMWARE).remove(KEY_CONFIGURED_PROTOCOL)
             .remove("configured_implementation").remove("configured_capabilities")
@@ -126,6 +139,7 @@ class BeaconPreferences(context: Context) : BeaconSyncCursor {
         const val KEY_ALIAS = "paired_key_alias"
         const val KEY_PAIRED_AT = "paired_at"
         const val KEY_LAST_SEQUENCE = "last_sequence"
+        const val KEY_LAST_SEQUENCE_BEACON = "last_sequence_beacon_id"
         const val KEY_LAST_SYNC_AT = "last_sync_at"
         const val KEY_AUTO_SYNC = "automatic_sync"
         const val KEY_WIFI_ONLY = "wifi_only"

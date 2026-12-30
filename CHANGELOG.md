@@ -1,6 +1,15 @@
 # Changelog
 
-## 0.2.0-beta.3 — prepared, not published
+## 0.3.0
+
+- Embedded Android Beacon Host Mode directly into L-Shell Orbit (disabled by default, zero new permissions), with redesigned setup, status, technical details and diagnostics screens.
+- Added multi-antenna profiles keyed by Starlink hardware ID (`DeviceInfo.id`) in both Orbit and Android Beacon, with automatic switching, custom nicknames, per-antenna history removal and additive SQLite migrations preserving legacy data.
+- Added customizable energy consumption windows (5/15/30 min, 1/2/12/24 h or custom up to 24 h) showing measured Wh/kWh, average, min, peak and real coverage without interpolating gaps.
+- Prepared Starlink Mini 2 support (battery state, charging, USB-C power, scheduled power save, thermal alerts and shutdown reasons) without adding battery UI to non-battery terminals.
+- Replaced home screen widgets with 6 new Jetpack Glance widgets (Obstruction, Starlink now, 24 h outages, Power, Summary and Beacon).
+- Reorganized all screens with collapsible technical details, 120 Hz Material 3 Expressive motion polish, unified 1 Hz boot timeline eliminating false 1 s gaps, real 30-day retention, out-of-range handling in daily reports and full PT-BR/EN/ES parity.
+
+## 0.2.0-beta.3
 
 - Added Original and Black and white choices under AMOLED, with a persistent selection and neutral app/widget colors.
 - Removed the custom haptic feedback setting while retaining Android-controlled feedback and existing actions.

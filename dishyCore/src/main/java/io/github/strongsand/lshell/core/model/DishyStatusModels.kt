@@ -155,14 +155,21 @@ data class DishySnapshot(
     val deviceInfo: DishDeviceInfo = DishDeviceInfo(),
     val isOnline: Boolean = false,
     val isFromCache: Boolean = false,
-    val errorMessage: String? = null
+    val errorMessage: String? = null,
+    val signalQuality: DishSignalQuality? = null,
+    val powerSource: DishPowerSource? = null,
+    val rebootReason: Int? = null,
+    val powerSave: DishPowerSave? = null
 ) {
     companion object {
         fun offlineFallback(cached: DishySnapshot? = null, reason: String): DishySnapshot {
             return cached?.copy(
                 isOnline = false,
                 isFromCache = true,
-                errorMessage = reason
+                errorMessage = reason,
+                signalQuality = null,
+                powerSource = null,
+                powerSave = null
             ) ?: DishySnapshot(
                 state = DishState.UNREACHABLE,
                 isOnline = false,

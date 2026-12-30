@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="traffic_burst_heading">Descargas intensas</string>
+    <string name="traffic_burst_empty">No hubo actividad intensa de descarga en este período.</string>
+    <string name="traffic_burst_ongoing">En curso</string>
+    <string name="traffic_burst_summary">Pico de %1$s · %2$s · %3$s estimados</string>
+    <string name="traffic_burst_unknown_device">Dispositivo sin identificar</string>
+    <string name="traffic_burst_one_device">Dispositivo probable: %1$s</string>
+    <string name="traffic_burst_two_devices">Dispositivos probables: %1$s</string>
+    <string name="traffic_burst_more">Mostrar más</string>
+    <string name="traffic_burst_identify">Sugerir dispositivos</string>
+    <string name="traffic_burst_identify_hint">Usa los contadores del router durante esta grabación. Las sugerencias están disponibles hasta que se cierre la aplicación por completo o se inicie otra grabación.</string>
+</resources>

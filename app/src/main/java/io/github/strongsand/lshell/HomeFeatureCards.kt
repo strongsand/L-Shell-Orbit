@@ -36,6 +36,8 @@ internal object HomeShortcutPolicy {
     val controller = remember(context) { ConnectionTestController.get(context) }
     val execution by controller.state.collectAsState()
     val reportRevision by ConnectionHealthStore.revision.collectAsState()
+    val antennas by AntennaProfiles.state.collectAsState()
+    val scope = antennas.home
     var refresh by remember { mutableIntStateOf(0) }
     var report by remember { mutableStateOf<HealthReport?>(null) }
     var loading by remember { mutableStateOf(true) }
@@ -50,10 +52,10 @@ internal object HomeShortcutPolicy {
         onDispose { prefs.stopObservingSync(listener); lifecycle.removeObserver(observer) }
     }
     // Once per entry/revision/resume, never on the one-second telemetry clock.
-    LaunchedEffect(context, reportRevision, refresh, execution.endedAt) {
+    LaunchedEffect(context, reportRevision, refresh, execution.endedAt, scope) {
         loading = true
         try {
-            report = ConnectionHealthStore.current(context, HealthPeriodKind.WEEK)
+            report = ConnectionHealthStore.current(context, HealthPeriodKind.WEEK, scope)
             failed = false
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { failed = true; report = null }

@@ -1,0 +1,10 @@
+ALTER TABLE host_state ADD COLUMN acknowledged_sequence INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE host_state ADD COLUMN last_sync_ms INTEGER;
+ALTER TABLE samples ADD COLUMN capture_elapsed_ms INTEGER;
+ALTER TABLE samples ADD COLUMN capture_boot TEXT;
+ALTER TABLE samples ADD COLUMN time_valid INTEGER NOT NULL DEFAULT 0 CHECK (time_valid IN (0,1));
+CREATE INDEX samples_time_valid ON samples(time_valid,sequence);
+UPDATE samples SET time_valid=1 WHERE timestamp_ms > 1577836800000 AND timestamp_ms < 4102444800000 AND captured_ms > 1577836800000 AND captured_ms < 4102444800000 AND timestamp_ms <= captured_ms AND captured_ms - timestamp_ms <= 3600000;
+ALTER TABLE host_state ADD COLUMN paired_at_ms INTEGER;
+ALTER TABLE host_state ADD COLUMN unacked_records INTEGER NOT NULL DEFAULT 0;
+UPDATE host_state SET unacked_records=(SELECT count(*) FROM samples WHERE sequence > acknowledged_sequence);

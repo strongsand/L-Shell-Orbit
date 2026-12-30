@@ -18,6 +18,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -44,7 +45,8 @@ class BeaconRepository private constructor(
     private val credentials: BeaconCredentialStore,
     private val syncManager: BeaconSyncManager,
     private val connectivityManager: ConnectivityManager?,
-    private val scope: CoroutineScope
+    private val scope: CoroutineScope,
+    private val selfGuard: BeaconSelfGuard = BeaconSelfGuard.forContext(appContext)
 ) : AutoCloseable {
     private val initialDevice = preferences.configuredBeacon() ?: preferences.pairedBeacon()?.device
     private val _state = MutableStateFlow<BeaconState>(
@@ -56,6 +58,8 @@ class BeaconRepository private constructor(
     val management: StateFlow<BeaconManagementState> = _management.asStateFlow()
     private val _discardPreview = MutableStateFlow<BeaconDiscardPreview?>(null)
     val discardPreview: StateFlow<BeaconDiscardPreview?> = _discardPreview.asStateFlow()
+    private val _selfBeaconDetected = MutableStateFlow<BeaconDevice?>(null)
+    val selfBeaconDetected: StateFlow<BeaconDevice?> = _selfBeaconDetected.asStateFlow()
     private var managementJob: Job? = null
     private var androidPairingJob: Job? = null
 
@@ -86,14 +90,19 @@ class BeaconRepository private constructor(
         override fun onAvailable(network: Network) {
             val reconnect = !wifiAvailable
             wifiAvailable = true
-            if (reconnect && knownDevice() != null) triggerAutoSync("wifi_reconnected")
+            if (reconnect) onWifiReconnected()
         }
 
         override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
             val hasWifi = capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI)
             val reconnect = hasWifi && !wifiAvailable
             wifiAvailable = hasWifi
-            if (reconnect && knownDevice() != null) triggerAutoSync("wifi_reconnected")
+            if (reconnect) onWifiReconnected()
+        }
+
+        /** Network callbacks run on a system thread; every job of this class belongs to the main one. */
+        private fun onWifiReconnected() {
+            scope.launch { if (knownDevice() != null) triggerAutoSync("wifi_reconnected") }
         }
 
         override fun onLost(network: Network) {
@@ -178,12 +187,18 @@ class BeaconRepository private constructor(
     fun startAndroidDiscovery() {
         if (manualSync != null || managementJob?.isActive == true || androidPairingJob?.isActive == true) return
         cancelLanDiscovery()
+        _selfBeaconDetected.value = null
         _state.value = BeaconState.Discovering
         discoveryJob = scope.launch {
             discovery.discover().collect { result ->
                 result.onSuccess { candidate ->
                     if (candidate.implementation == "android" && _state.value == BeaconState.Discovering) {
-                        _state.value = BeaconState.Found(candidate)
+                        if (selfGuard.isSelf(candidate)) {
+                            _selfBeaconDetected.value = candidate
+                        } else {
+                            _selfBeaconDetected.value = null
+                            _state.value = BeaconState.Found(candidate)
+                        }
                     }
                 }
             }
@@ -197,28 +212,41 @@ class BeaconRepository private constructor(
         }
     }
 
-    fun pairAndroid(device: BeaconDevice, qr: String) {
+    fun dismissSelfBeaconNotice() {
+        _selfBeaconDetected.value = null
+    }
+
+    fun pairAndroid(device: BeaconDevice, pairingPayload: String, onPaired: () -> Unit) {
         if (manualSync != null || managementJob?.isActive == true || androidPairingJob?.isActive == true) return
         cancelLanDiscovery()
+        if (selfGuard.isSelf(device)) {
+            _selfBeaconDetected.value = device
+            _state.value = BeaconState.Error(BeaconErrorCode.SELF_BEACON_BLOCKED, device = device)
+            return
+        }
         _state.value = BeaconState.Pairing(device)
         androidPairingJob = scope.launch {
             try {
-                val pairing = io.github.strongsand.lshell.beaconprotocol.BeaconPairing.parse(qr)
+                val pairing = io.github.strongsand.lshell.beaconprotocol.BeaconPairing.parse(pairingPayload)
                 pairing.matches(device.id)
+                selfGuard.requireRemote(pairing.id, device.host)
                 val verified = lanClient.info(device).getOrThrow()
                 pairing.matches(verified.id)
+                selfGuard.requireRemote(verified)
                 require(verified.protocolVersion == 1 && verified.implementation == "android" &&
                     "authenticated_ack_v1" in verified.capabilities && "absolute_timestamp_v1" in verified.capabilities)
                 // Prove token possession before changing existing credentials or configuration.
                 AndroidBeaconLanClient(context = appContext).verifyAndroidPairing(verified, pairing.token).getOrThrow()
-                managementCredentials.save(verified.id, pairing.token)
-                val previous = knownDevice()
-                if (previous != null && previous.id != verified.id) preferences.clearPairing()
-                preferences.saveConfiguredBeacon(verified)
+                refreshJob?.cancel()
+                BeaconSyncGate.configure(preferences, verified) { managementCredentials.save(verified.id, pairing.token) }
+                onPaired()
                 BeaconSyncSchedule.configure(appContext)
                 activateConfigured(verified, preferences.settings().automaticSync, reason = "android_qr")
             } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
-            catch (_: Exception) {
+            catch (_: SelfBeaconPairingException) {
+                _selfBeaconDetected.value = device
+                _state.value = BeaconState.Error(BeaconErrorCode.SELF_BEACON_BLOCKED, device = device)
+            } catch (_: Exception) {
                 if (knownDevice()?.id != device.id) managementCredentials.delete(device.id)
                 _state.value = BeaconState.Error(BeaconErrorCode.PAIRING_FAILED, device = device)
             }
@@ -304,7 +332,9 @@ class BeaconRepository private constructor(
         generation: Long
     ): Result<Pair<BeaconDevice, BeaconRuntimeStatus>> = runCatching {
         check(generation == discoveryGeneration && resolvedGeneration != generation)
+        selfGuard.requireRemote(candidate)
         val device = lanClient.info(candidate).getOrThrow()
+        selfGuard.requireRemote(device)
         if (expected.id.isNotBlank() && !expected.id.startsWith("ble-") && device.id != expected.id) {
             throw DifferentBeaconException()
         }
@@ -398,6 +428,7 @@ class BeaconRepository private constructor(
             BeaconProvisioningEvent.WIFI_CONNECTING -> _state.value = BeaconState.WifiConnecting(device)
             BeaconProvisioningEvent.COMPLETE -> {
                 Log.i(TAG, "BEACON_PROVISIONING_COMPLETE")
+                refreshJob?.cancel() // A late answer from the previous Beacon must not replace this one.
                 preferences.saveConfiguredBeacon(device)
                 BeaconSyncSchedule.configure(appContext)
                 startLanDiscovery(device)
@@ -471,10 +502,20 @@ class BeaconRepository private constructor(
     /** Connects a Beacon already discovered over LAN using the implemented local protocol. */
     fun pair(device: BeaconDevice) {
         if (device.implementation == "android") return // Android requires explicit QR proof.
+        if (selfGuard.isSelf(device)) {
+            _selfBeaconDetected.value = device
+            _state.value = BeaconState.Error(BeaconErrorCode.SELF_BEACON_BLOCKED, device = device)
+            return
+        }
         cancelLanDiscovery()
         scope.launch {
             val validated = lanClient.info(device).getOrElse {
                 _state.value = BeaconState.Error(BeaconErrorCode.DISCOVERY_FAILED, it.message, device)
+                return@launch
+            }
+            if (selfGuard.isSelf(validated)) {
+                _selfBeaconDetected.value = validated
+                _state.value = BeaconState.Error(BeaconErrorCode.SELF_BEACON_BLOCKED, device = validated)
                 return@launch
             }
             if (validated.protocolVersion != SUPPORTED_PROTOCOL_VERSION) {
@@ -485,7 +526,8 @@ class BeaconRepository private constructor(
                 )
                 return@launch
             }
-            preferences.saveConfiguredBeacon(validated)
+            refreshJob?.cancel()
+            BeaconSyncGate.configure(preferences, validated)
             BeaconSyncSchedule.configure(appContext)
             activateConfigured(validated, preferences.settings().automaticSync, reason = "manual_connect")
         }
@@ -521,13 +563,19 @@ class BeaconRepository private constructor(
 
     fun refreshStatus(reason: String = "status_refresh") {
         val device = knownDevice() ?: return
+        if (selfGuard.isSelf(device)) {
+            _state.value = BeaconState.Error(BeaconErrorCode.SELF_BEACON_BLOCKED, device = device)
+            return
+        }
         if (refreshJob?.isActive == true || syncMutex.isLocked || manualSync != null || managementJob?.isActive == true) return
         refreshJob = scope.launch {
             Log.i(TAG, "BEACON_DISCOVERY_START")
             Log.i(TAG, "BEACON_SAVED_HOST_TRY")
             lanClient.info(device).fold(
                 onSuccess = { validated ->
-                    if (validated.id != device.id) {
+                    if (selfGuard.isSelf(validated)) {
+                        _state.value = BeaconState.Error(BeaconErrorCode.SELF_BEACON_BLOCKED, device = validated)
+                    } else if (validated.id != device.id) {
                         startLanDiscovery(device, preserveRuntimeState = true)
                     } else if (validated.protocolVersion != SUPPORTED_PROTOCOL_VERSION) {
                         _state.value = BeaconState.Error(
@@ -565,6 +613,10 @@ class BeaconRepository private constructor(
     fun syncNow() {
         if (manualSync != null || syncMutex.isLocked || managementJob?.isActive == true) return
         val device = preferences.configuredBeacon() ?: preferences.pairedBeacon()?.device ?: return
+        if (selfGuard.isSelf(device)) {
+            _state.value = BeaconState.Error(BeaconErrorCode.SELF_BEACON_BLOCKED, device = device)
+            return
+        }
         val current = _state.value.runtimeStatusOrNull() ?: return
         val request = ManualSync(SystemClock.elapsedRealtimeNanos(), device, current)
         // An older foreground refresh must not replace manual progress with its late response.
@@ -665,6 +717,7 @@ class BeaconRepository private constructor(
                     return
                 }
                 failure = result.exceptionOrNull()
+                if (failure is SelfBeaconPairingException) break // Never retry syncing with self.
                 if (failure is BeaconHistoryTimestampException) break // Retrying cannot recover an old boot's clock.
                 if (attempt + 1 < SYNC_MAX_ATTEMPTS) {
                     Log.i(TAG, "SYNC_RETRY=${attempt + 1}")
@@ -672,8 +725,14 @@ class BeaconRepository private constructor(
                 }
             }
             _state.value = BeaconState.Error(
-                if (failure is BeaconHistoryTimestampException) BeaconErrorCode.HISTORY_TIME_UNAVAILABLE
-                else BeaconErrorCode.SYNC_FAILED, failure?.message, device)
+                when (failure) {
+                    is SelfBeaconPairingException -> BeaconErrorCode.SELF_BEACON_BLOCKED
+                    is BeaconHistoryTimestampException -> BeaconErrorCode.HISTORY_TIME_UNAVAILABLE
+                    else -> BeaconErrorCode.SYNC_FAILED
+                },
+                failure?.message,
+                device
+            )
             onFinished(false)
         } finally {
             syncMutex.unlock()
@@ -682,7 +741,7 @@ class BeaconRepository private constructor(
 
     private fun withLocalSyncTime(status: BeaconRuntimeStatus): BeaconRuntimeStatus = status.copy(
         lastSyncAtMillis = preferences.lastSyncAtMillis() ?: status.lastSyncAtMillis,
-        acknowledgedSequence = preferences.lastSyncedSequence().takeIf { it > 0L },
+        acknowledgedSequence = preferences.lastSyncedSequence(status.device.id).takeIf { it > 0L },
         lastImportedRecords = lastImportedRecords
     )
 
@@ -703,6 +762,29 @@ class BeaconRepository private constructor(
         }
     }
 
+    fun requestOperatingMode(mode: BeaconOperatingMode) = manage {
+        val device = knownDevice() ?: error("No Beacon")
+        // Same management/sync gate, no new service, owner or stored Android mode preference.
+        refreshJob?.cancelAndJoin()
+        BeaconSyncGate.mutex.withLock {
+            val status = AndroidBeaconLanClient(context = appContext).setOperatingMode(device, mode).getOrThrow()
+            require(knownDevice()?.id == device.id)
+            _state.value = runtimeState(withLocalSyncTime(status))
+        }
+    }
+
+    fun refreshOperatingMode() = manage {
+        val device = knownDevice() ?: return@manage
+        refreshJob?.cancelAndJoin()
+        BeaconSyncGate.mutex.withLock {
+            val verified = lanClient.info(device).getOrThrow()
+            require(verified.id == device.id && verified.protocolVersion == SUPPORTED_PROTOCOL_VERSION)
+            val status = lanClient.status(verified).getOrThrow()
+            require(knownDevice()?.id == device.id)
+            _state.value = runtimeState(withLocalSyncTime(status))
+        }
+    }
+
     fun previewUnrecoverableHistory() = manage {
         val device = knownDevice() ?: error("No Beacon")
         BeaconSyncGate.mutex.withLock {
@@ -715,7 +797,7 @@ class BeaconRepository private constructor(
         BeaconSyncGate.mutex.withLock {
             val through = AndroidBeaconLanClient(context = appContext).discard(device, preview).getOrThrow()
             require(knownDevice()?.id == device.id)
-            preferences.confirmDiscardThrough(through)
+            preferences.confirmDiscardThrough(device.id, through)
             Log.i(TAG, "BEACON_HISTORY_DISCARD_CONFIRMED count=${preview.recordCount}")
             _discardPreview.value = null
             _management.value = BeaconManagementState(discarded = preview.recordCount)
@@ -744,9 +826,12 @@ class BeaconRepository private constructor(
         provisioningJob?.cancel()
         provisioningTimeoutJob?.cancel()
         bleProvisioning.close()
-        knownDevice()?.id?.let(managementCredentials::delete)
+        val forgotten = knownDevice()?.id
+        forgotten?.let(managementCredentials::delete)
         preferences.pairedBeacon()?.keyAlias?.let(credentials::delete)
+        // Cleared now, which also stops a running import; the cursor it may still save goes under its lock.
         preferences.clearPairing()
+        if (forgotten != null) scope.launch { BeaconSyncGate.forgetCursor(preferences, forgotten) }
         BeaconSyncSchedule.configure(appContext)
         setupDevice = null
         _state.value = BeaconState.NotConfigured
@@ -830,6 +915,7 @@ class BeaconRepository private constructor(
             val app = context.applicationContext
             val preferences = BeaconPreferences(app)
             val lanClient = AndroidBeaconLanClient(context = app)
+            val selfGuard = BeaconSelfGuard.forContext(app)
             return BeaconRepository(
                 appContext = app,
                 preferences = preferences,
@@ -841,12 +927,14 @@ class BeaconRepository private constructor(
                     historyStore = HistoryStore(app),
                     preferences = preferences,
                     transport = lanClient,
-                    onHistoryPersisted = { start, end ->
-                        DailyReportStore(app).markStaleForRange(start, end)
-                    }
+                    onHistoryPersisted = { start, end, dishes ->
+                        DailyReportStore(app).markStaleForRange(start, end, dishes)
+                    },
+                    selfGuard = selfGuard
                 ),
                 connectivityManager = app.getSystemService(ConnectivityManager::class.java),
-                scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate),
+                selfGuard = selfGuard
             )
         }
     }

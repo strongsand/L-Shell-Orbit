@@ -34,7 +34,7 @@
     <string name="auto_per_day">%1$d per day</string>
     <string name="auto_hours">%1$d h</string>
     <string name="auto_safety">At most 8 automatic attempts per day across both features, and at least 1 hour after any test. No simultaneous tests. Wi-Fi/Ethernet only, with sufficient battery and notifications allowed.</string>
-    <string name="auto_android_limits">Android may delay planned times. Force stop may suspend tests until you reopen the app. Disabling cancels work for that mode; Stop interrupts only the current test.</string>
+    <string name="auto_android_limits">Android may delay planned times. Force-stopping the app may suspend tests until you reopen the app. Disabling cancels work for that mode; Stop interrupts only the current test.</string>
     <string name="auto_last_activity">Last automatic activity</string>
     <string name="auto_running">Automatic test in progress</string>
     <string name="auto_notifications_needed">Allow test notifications to run automatically.</string>
@@ -52,12 +52,9 @@
     <string name="router_state">Main router</string>
     <string name="router_uptime">Uptime</string>
     <string name="router_latency">Latency</string>
-    <string name="router_dish">Dish</string>
-    <string name="router_hardware">Hardware and software</string>
     <string name="router_factory">Factory version</string>
     <string name="router_networks">Local networks</string>
     <string name="router_network_number">Network %1$d</string>
-    <string name="router_boot_alerts">Boots and alerts</string>
     <string name="router_boot_reason">Last reason</string>
     <string name="router_total">Total</string>
     <string name="router_no_alerts">No alerts reported</string>

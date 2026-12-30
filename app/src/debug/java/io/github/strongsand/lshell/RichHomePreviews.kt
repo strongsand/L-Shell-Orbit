@@ -41,14 +41,14 @@ import java.time.ZoneId
             Surface {
                 Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp).padding(bottom = 80.dp),
                     verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                    DishStatusHeroCard(snapshot, if (online) 21.1f else null)
+                    DishStatusHeroCard(snapshot, brief = true)
                     SectionHeading(stringResource(R.string.rich_connection_now))
                     DashboardMetrics(snapshot, powerWatts = if (online) 21.1f else null)
+                    ObstructionCard(snapshot)
                     BeaconHomeCard(if (beacon) BeaconState.Recording(runtime) else BeaconState.NotConfigured, {})
                     HomeShortcutCards(if (activeTest) ConnectionTestState(kind = ConnectionTestKind.EXTREME,
                         phase = ConnectionTestPhase.RUNNING, completed = 1, total = 5) else ConnectionTestState(), report)
-                    ObstructionCard(snapshot)
-                    HardwareInfoCard(snapshot)
+                    HomeEquipmentCard(snapshot)
                 }
             }
         }

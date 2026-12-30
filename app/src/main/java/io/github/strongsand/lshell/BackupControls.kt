@@ -46,6 +46,7 @@ internal class BackupViewModel(context: Context) : ViewModel() {
             BackupCategory.TRAFFIC -> R.string.backup_sessions
             BackupCategory.DAILY, BackupCategory.WEEKLY, BackupCategory.MONTHLY -> R.string.backup_reports
             BackupCategory.SETTINGS -> R.string.backup_preferences
+            BackupCategory.ANTENNAS -> R.string.backup_antennas
             null -> R.string.backup_verifying_saved
             else -> R.string.backup_history
         }) }
@@ -169,7 +170,8 @@ private fun BackupCounts(counts: Map<BackupCategory, BackupMergeCount>, saved: B
         R.string.backup_tests to listOf(BackupCategory.TESTS), R.string.backup_round_archives to listOf(BackupCategory.EXTREME),
         R.string.backup_sessions to listOf(BackupCategory.TRAFFIC), R.string.backup_daily to listOf(BackupCategory.DAILY),
         R.string.backup_weekly to listOf(BackupCategory.WEEKLY), R.string.backup_monthly to listOf(BackupCategory.MONTHLY),
-        R.string.backup_observation_days to listOf(BackupCategory.DAYS))
+        R.string.backup_observation_days to listOf(BackupCategory.DAYS),
+        R.string.backup_antennas to listOf(BackupCategory.ANTENNAS))
     categories.forEach { (label, ids) ->
         val added = ids.sumOf { counts[it]?.added ?: 0 }; val existing = ids.sumOf { counts[it]?.existing ?: 0 }
         val text = if (saved) stringResource(R.string.backup_saved_count_line, stringResource(label), added)

@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
@@ -57,6 +58,7 @@ class TrafficSessionService : Service() {
         if (job?.isActive == true) return START_STICKY
         debug("SERVICE_START")
         job = scope.launch {
+            var deviceCollection: Job? = null
             try {
                 val active = controller.resolveForService(intent?.getStringExtra(EXTRA_SESSION_ID))
                     ?: run { stopForeground(STOP_FOREGROUND_REMOVE); stopSelf(); return@launch }
@@ -64,12 +66,17 @@ class TrafficSessionService : Service() {
                 if (action == ACTION_DEMOTE) controller.demote(active)
                 controller.activated(active)
                 runtime.acquire(TelemetryLeases.SESSION, 1000L); collecting = true
+                TrafficDeviceObservations.begin(active)
+                if (active.identifyDevices && active.mode.includesDownload) {
+                    deviceCollection = launch(Dispatchers.IO) { TrafficDeviceObservations.collect(active.id) }
+                }
                 withContext(Dispatchers.IO) { controller.checkpoint(active) }
-                var nextCheckpoint = System.currentTimeMillis() + 30000
+                var nextCheckpoint = SystemClock.elapsedRealtime() + 30000
                 var failedSince = 0L
+                var identified = false
                 while (isActive) {
                     manager.notify(ID, notification(active))
-                    val now = System.currentTimeMillis()
+                    val now = SystemClock.elapsedRealtime() // A changed clock must not end or stop saving a recording.
                     if (runtime.storageFailure.value) {
                         if (failedSince == 0L) failedSince = now
                         if (now - failedSince >= 30000) {
@@ -78,6 +85,11 @@ class TrafficSessionService : Service() {
                             break
                         }
                     } else failedSince = 0L
+                    if (active.dishId == null && !identified) runtime.repository.telemetryFlow.value
+                        .takeIf { it.isOnline && !it.isFromCache && it.timestamp >= active.startedAt }?.dishId?.let { dish ->
+                            withContext(Dispatchers.IO) { controller.identify(active, dish) }
+                            identified = true
+                        }
                     if (now >= nextCheckpoint) {
                         withContext(Dispatchers.IO) { controller.checkpoint(active) }
                         nextCheckpoint = now + 30000
@@ -90,6 +102,8 @@ class TrafficSessionService : Service() {
                 stopForeground(STOP_FOREGROUND_REMOVE)
                 showFailure()
                 stopSelf()
+            } finally {
+                deviceCollection?.cancel()
             }
         }
         // Persisted one-active-session metadata + boot count make recreation safe.

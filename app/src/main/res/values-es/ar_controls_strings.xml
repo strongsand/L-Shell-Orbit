@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ar_controls">Controles del cielo</string>
+    <string name="ar_close_controls">Cerrar controles del cielo</string>
+    <string name="ar_view_options">Visualización</string>
+    <string name="ar_camera_permission">Permite el acceso a la cámara para ver el cielo en directo.</string>
+    <string name="ar_precise_location">Ubicación precisa</string>
+    <string name="ar_location_permission">Permite el acceso a la ubicación precisa para situar los satélites.</string>
+    <string name="ar_retry_camera">Volver a abrir la cámara</string>
+    <string name="ar_calibration_distance">%1$.1f / 20 m</string>
+</resources>

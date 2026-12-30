@@ -55,11 +55,15 @@ class RouterTelemetryRuntimeTest {
             replies.send(Result.success(info()))
             assertNotNull(states.settled().info?.poeInput)
             runtime.requestRefresh(); replies.send(Result.success(info(null)))
-            assertNull(states.settled().info!!.poeInput)
+            val received = states.settled()
+            assertNull(received.info!!.poeInput)
+            assertNotNull(received.receivedAt)
             runtime.requestRefresh(); replies.send(Result.failure(IllegalStateException("offline")))
             val failed = states.settled()
             assertEquals("offline", failed.error)
             assertNull(failed.info)
+            assertNull(failed.receivedAt)
+            assertFalse(failed.detailsLive)
             observer.cancelAndJoin()
         }
     }

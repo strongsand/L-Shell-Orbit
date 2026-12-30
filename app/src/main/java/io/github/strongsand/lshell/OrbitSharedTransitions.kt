@@ -2,6 +2,7 @@
 package io.github.strongsand.lshell
 
 import androidx.compose.animation.AnimatedVisibilityScope
+import androidx.compose.animation.BoundsTransform
 import androidx.compose.animation.SharedTransitionScope
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
@@ -15,6 +16,7 @@ fun Modifier.orbitSharedBounds(key: String): Modifier {
     val visibility = LocalOrbitVisibility.current ?: return this
     if (!LocalOrbitMotion.current) return this
     return with(shared) {
-        sharedBounds(rememberSharedContentState(key), animatedVisibilityScope = visibility)
+        sharedBounds(rememberSharedContentState(key), animatedVisibilityScope = visibility,
+            boundsTransform = BoundsTransform { _, _ -> OrbitMotion.bounds(OrbitMotionRole.SPATIAL, true) })
     }
 }

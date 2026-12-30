@@ -90,8 +90,8 @@ class ExtremeTestNotificationTest {
         val state = completed(listOf(run(1, 100f, 10f, 20f), run(2, 200f, 30f, 40f)))
         val stats = requireNotNull(ExtremeTestNotificationModel.resultStats(state))
         assertEquals(ExtremeStats.from(requireNotNull(state.extreme)), stats)
-        assertEquals(150f, stats.downloadAverage, 0f)
-        assertEquals(20f, stats.uploadAverage, 0f)
+        assertEquals(150f, requireNotNull(stats.downloadAverage), 0f)
+        assertEquals(20f, requireNotNull(stats.uploadAverage), 0f)
         assertEquals(30f, requireNotNull(stats.latencyAverage), 0f)
     }
 

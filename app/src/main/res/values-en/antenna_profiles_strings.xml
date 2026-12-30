@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="antenna_profiles_title">Antennas</string>
+    <string name="antenna_profiles_selector">Antenna shown: %1$s. Tap to change.</string>
+    <string name="antenna_profiles_connected">Connected now</string>
+    <string name="antenna_profiles_viewing_saved">Saved history</string>
+    <string name="antenna_profiles_last_seen">Seen %1$s</string>
+    <string name="antenna_profiles_default_name">Starlink %1$s</string>
+    <string name="antenna_profiles_id">ID %1$s</string>
+    <string name="antenna_profiles_empty">Your antenna appears here after the first reading.</string>
+    <string name="antenna_profiles_note">Each antenna has its own history. When you connect to another one, Orbit switches on its own.</string>
+    <string name="antenna_profiles_name">Nickname</string>
+    <string name="antenna_profiles_name_hint">E.g. Home or Travel</string>
+    <string name="antenna_profiles_name_help">Leave empty to use the model name.</string>
+    <string name="antenna_profiles_remove">Remove history</string>
+    <string name="antenna_profiles_remove_title">Remove the history of %1$s?</string>
+    <string name="antenna_profiles_remove_text">This antenna\'s readings, outages, tests, reports and recordings will be deleted from this phone. This cannot be undone. Other antennas do not change.</string>
+    <string name="antenna_profiles_remove_connected">It is connected now, so a new history starts with the next reading.</string>
+    <string name="antenna_profiles_remove_recording">Finish this antenna\'s traffic recording before removing its history.</string>
+    <string name="antenna_profiles_legacy">Previous history</string>
+    <string name="antenna_profiles_legacy_note">Readings that do not say which antenna they came from. If you know, you can link them in Settings, Antennas.</string>
+    <string name="antenna_profiles_legacy_detail">These readings were made before profiles existed, or came from a Beacon that does not report the antenna. Orbit does not guess which antenna they belong to.</string>
+    <string name="antenna_profiles_link">Link to an antenna</string>
+    <string name="antenna_profiles_link_title">Which antenna are these readings from?</string>
+    <string name="antenna_profiles_link_warning">Choose only if all of them came from the same antenna. Once joined, they cannot be separated.</string>
+    <string name="antenna_profiles_link_beacon">Include the Beacon\'s next readings</string>
+    <string name="antenna_profiles_link_beacon_note">This Beacon does not report the antenna. Turn this off if it is also used with another one.</string>
+    <string name="antenna_profiles_link_confirm">Link</string>
+    <string name="antenna_profiles_unlink_beacon">Unlink the Beacon from this antenna</string>
+    <string name="antenna_profiles_error">The change could not be saved. Try again.</string>
+    <string name="backup_antennas">Antennas</string>
+</resources>

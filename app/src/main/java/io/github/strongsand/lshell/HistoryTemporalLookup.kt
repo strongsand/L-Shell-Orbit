@@ -55,10 +55,13 @@ internal class HistoryTimestampIndex(sortedTimestamps: LongArray) {
     }
 }
 
+/** A phone row and a Beacon row this close are the same moment of the dish. */
+internal const val HISTORY_OVERLAP_MS = 500L
+
 /** Saturation is only for prefetch bounds; per-sample decisions retain the old arithmetic. */
 internal fun historyOverlapBounds(first: Long, last: Long): LongRange {
     if (first > last) return Long.MIN_VALUE..Long.MAX_VALUE
-    val start = if (first < Long.MIN_VALUE + 500L) Long.MIN_VALUE else first - 500L
-    val end = if (last > Long.MAX_VALUE - 500L) Long.MAX_VALUE else last + 500L
+    val start = if (first < Long.MIN_VALUE + HISTORY_OVERLAP_MS) Long.MIN_VALUE else first - HISTORY_OVERLAP_MS
+    val end = if (last > Long.MAX_VALUE - HISTORY_OVERLAP_MS) Long.MAX_VALUE else last + HISTORY_OVERLAP_MS
     return start..end
 }

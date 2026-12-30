@@ -30,11 +30,13 @@ class BeaconBacklogHistoryTest {
             assertTrue(traffic.points.any { it.metric(metric)?.origin == TrafficOrigin.LOCAL_PHONE })
         }
         assertEquals(0.0, traffic.loss.mean!!, 0.0) // Measured zero remains valid.
-        for (metric in HistoricalMetric.entries) {
+        for (metric in HistoricalMetric.entries - HistoricalMetric.SIGNAL_QUALITY) {
             val series = MetricHistorySeriesBuilder.build(merged, metric, start, end)
             assertEquals(100.0, series.coveragePercent, 0.0)
             assertTrue(series.plot.any { it.origin == TrafficOrigin.BEACON })
         }
+        val signal = MetricHistorySeriesBuilder.build(merged, HistoricalMetric.SIGNAL_QUALITY, start, end)
+        assertTrue(signal.values.isEmpty())
     }
     @Test fun powerCannotBridgeTheSameRealGapThatTrafficShows() {
         val rows = local()
@@ -91,8 +93,8 @@ class BeaconBacklogHistoryTest {
         val cursor = object : BeaconSyncCursor {
             override fun configuredBeacon() = device
             override fun pairedBeacon(): PairedBeacon? = null
-            override fun lastSyncedSequence() = cursorValue
-            override fun setLastSyncedSequence(sequence: Long) { actions += "cursor"; cursorValue = sequence }
+            override fun lastSyncedSequence(beaconId: String) = cursorValue
+            override fun setLastSyncedSequence(beaconId: String, sequence: Long) { actions += "cursor"; cursorValue = sequence }
         }
         val sink = object : BeaconHistorySink {
             override fun latestBeaconSequence(beaconId: String) = 0L

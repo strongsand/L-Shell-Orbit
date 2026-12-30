@@ -35,6 +35,27 @@ class TrafficSessionLifecycleTest {
         assertFalse(result.active)
         assertEquals(result, TrafficSessionLifecycle.finish(result, 30000, false, { error("second save") }, { error("stale stop") }))
     }
+    @Test fun recordingEndsEvenWhenTheClockMovedBeforeItsStart() = runBlocking {
+        val anchor = TrafficSessionAnchor(wallMs = 10_050, elapsedMs = 500_000)
+        // One hour recorded; then the wall clock went back to a time before the start.
+        assertEquals(3_610_050L, TrafficSessionAnchor.now(session(), 4_000, 4_100_000, anchor))
+        assertEquals(10_000L, TrafficSessionAnchor.now(session(), 4_000, 4_100_000, null))
+        assertEquals(10_000L, TrafficSessionAnchor.now(session(), 4_000, 100, anchor)) // Another boot proves nothing.
+        assertEquals(20_000L, TrafficSessionAnchor.now(session(), 20_000, 4_100_000, anchor)) // Usable clock wins.
+        var stopped = false
+        val saved = TrafficSessionLifecycle.finish(session(), 4_000, false, { it }, { stopped = true })
+        assertTrue(stopped)
+        assertFalse(saved.active)
+        assertEquals(saved.startedAt, saved.endedAt)
+        assertEquals(saved, TrafficSessionMetadata.decode(TrafficSessionMetadata.encode(listOf(saved))).single())
+    }
+    @Test fun rebootEndsAtTheLastTimeSeenRunning() {
+        assertEquals(30_000L, TrafficSessionAnchor.lastSeen(session(), 30_000, 90_000))
+        assertEquals(20_000L, TrafficSessionAnchor.lastSeen(session(), 30_000, 20_000))
+        assertEquals(30_000L, TrafficSessionAnchor.lastSeen(session(), 30_000, 4_000)) // Clock before the start.
+        assertEquals(10_000L, TrafficSessionAnchor.lastSeen(session(), 4_000, 90_000))
+        assertEquals(10_000L, TrafficSessionAnchor.lastSeen(session(), null, 90_000))
+    }
     @Test fun failedPersistenceDoesNotStopTheCollector() = runBlocking {
         var stopped = false
         try { TrafficSessionLifecycle.finish(session(), 20000, false, { error("disk unavailable") }, { stopped = true }); fail() }

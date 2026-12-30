@@ -1,5 +1,8 @@
 package io.github.strongsand.lshell
 
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Rect
+import kotlin.math.abs
 import kotlin.math.min
 
 internal data class CardSlot(val id: String, val row: Int, val column: Int, val span: Int)
@@ -43,6 +46,34 @@ internal object CardLayoutPolicy {
         if (from < 0 || to < 0 || from == to) return order
         val next = shown.toMutableList().apply { removeAt(from); add(to, id) }.iterator()
         return order.map { if (it in shown) next.next() else it }
+    }
+
+    /** Keep the vertical drop point near the grip even when a chart is taller than its neighbors. */
+    fun dropProbe(pointerY: Float, center: Offset, density: Float): Offset {
+        val reach = 24f * density
+        return Offset(center.x, center.y.coerceIn(pointerY - reach, pointerY + reach))
+    }
+
+    /** Move a full-width card past the whole target row, preserving any compact pair. */
+    fun dropTarget(visible: List<String>, bounds: Map<String, Rect>, moving: String,
+        probe: Offset, fullWidth: Boolean): String? {
+        if (!fullWidth) return visible.firstOrNull { it != moving && bounds[it]?.contains(probe) == true }
+        val currentTop = bounds[moving]?.top ?: return null
+        val target = visible.firstNotNullOfOrNull { id ->
+            bounds[id]?.takeIf { id != moving && probe.y >= it.top && probe.y < it.bottom }
+        } ?: return null
+        return if (target.top < currentTop) {
+            visible.firstOrNull { bounds[it]?.top == target.top }
+        } else {
+            visible.lastOrNull { bounds[it]?.top == target.top }
+        }
+    }
+
+    /** Layout can change underneath a stationary finger after a preview. Require travel for the next swap. */
+    fun canPreviewDrop(previous: Offset?, probe: Offset, fullWidth: Boolean, density: Float): Boolean {
+        if (previous == null) return true
+        val delta = probe - previous
+        return (if (fullWidth) abs(delta.y) else delta.getDistance()) >= 12f * density
     }
 
     /** Speed in px/s. Frame time is applied separately; no per-event fixed scrolling. */

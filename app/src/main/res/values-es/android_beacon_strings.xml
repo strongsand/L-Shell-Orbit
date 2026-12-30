@@ -1,8 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="beacon_android_pair">Vincular Beacon Android</string>
-    <string name="beacon_android_scan">Escanea el QR mostrado en el Beacon Android</string>
-    <string name="beacon_android_type">Tipo · Android</string>
-    <string name="beacon_android_clock_help">El Beacon Android tiene registros con hora no verificable. Se conservan; comprueba la fecha y hora del recolector. Esta fase no descarta ni reconstruye esas horas.</string>
+    <string name="beacon_android_clock_help">El Beacon Android tiene lecturas sin hora confirmada. Siguen guardadas en él. En el dispositivo Beacon, comprueba la fecha y la hora y abre Detalles técnicos → Dispositivo.</string>
     <string name="beacon_android_scan_action">Escanear QR</string>
 </resources>

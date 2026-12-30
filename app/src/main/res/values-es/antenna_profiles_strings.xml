@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="antenna_profiles_title">Antenas</string>
+    <string name="antenna_profiles_selector">Antena mostrada: %1$s. Toca para cambiar.</string>
+    <string name="antenna_profiles_connected">Conectada ahora</string>
+    <string name="antenna_profiles_viewing_saved">Historial guardado</string>
+    <string name="antenna_profiles_last_seen">Vista el %1$s</string>
+    <string name="antenna_profiles_default_name">Starlink %1$s</string>
+    <string name="antenna_profiles_id">ID %1$s</string>
+    <string name="antenna_profiles_empty">Tu antena aparece aquí después de la primera lectura.</string>
+    <string name="antenna_profiles_note">Cada antena tiene su propio historial. Al conectarte a otra, Orbit cambia solo.</string>
+    <string name="antenna_profiles_name">Apodo</string>
+    <string name="antenna_profiles_name_hint">Ej.: Casa o Viaje</string>
+    <string name="antenna_profiles_name_help">Déjalo vacío para usar el nombre del modelo.</string>
+    <string name="antenna_profiles_remove">Eliminar historial</string>
+    <string name="antenna_profiles_remove_title">¿Eliminar el historial de %1$s?</string>
+    <string name="antenna_profiles_remove_text">Las lecturas, cortes, pruebas, informes y grabaciones de esta antena se borrarán de este teléfono. No se puede deshacer. Las demás antenas no cambian.</string>
+    <string name="antenna_profiles_remove_connected">Está conectada ahora, así que un nuevo historial empieza con la próxima lectura.</string>
+    <string name="antenna_profiles_remove_recording">Termina la grabación de tráfico de esta antena antes de eliminar su historial.</string>
+    <string name="antenna_profiles_legacy">Historial anterior</string>
+    <string name="antenna_profiles_legacy_note">Lecturas que no indican de qué antena son. Si lo sabes, puedes vincularlas en Ajustes, Antenas.</string>
+    <string name="antenna_profiles_legacy_detail">Son lecturas hechas antes de los perfiles, o de un Beacon que no informa la antena. Orbit no adivina de qué antena son.</string>
+    <string name="antenna_profiles_link">Vincular a una antena</string>
+    <string name="antenna_profiles_link_title">¿De qué antena son estas lecturas?</string>
+    <string name="antenna_profiles_link_warning">Elige solo si todas vienen de la misma antena. Una vez unidas, no se pueden separar.</string>
+    <string name="antenna_profiles_link_beacon">Incluir las próximas lecturas del Beacon</string>
+    <string name="antenna_profiles_link_beacon_note">Este Beacon no informa la antena. Desactívalo si también se usa con otra.</string>
+    <string name="antenna_profiles_link_confirm">Vincular</string>
+    <string name="antenna_profiles_unlink_beacon">Desvincular el Beacon de esta antena</string>
+    <string name="antenna_profiles_error">No se pudo guardar el cambio. Inténtalo de nuevo.</string>
+    <string name="backup_antennas">Antenas</string>
+</resources>

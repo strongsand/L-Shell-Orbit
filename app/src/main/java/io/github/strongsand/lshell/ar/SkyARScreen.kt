@@ -3,11 +3,15 @@ package io.github.strongsand.lshell.ar
 import io.github.strongsand.lshell.OrbitSymbols
 
 import android.app.Activity
+import android.graphics.Paint
 import android.content.ContextWrapper
 import android.os.SystemClock
 import android.view.Surface
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
+import androidx.compose.foundation.background
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.ui.graphics.Brush
@@ -19,9 +23,13 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import io.github.strongsand.lshell.DashDesign
 import io.github.strongsand.lshell.DashFeedback
+import io.github.strongsand.lshell.HealthTone
+import io.github.strongsand.lshell.healthColors
 import io.github.strongsand.lshell.rememberDashHaptics
-import io.github.strongsand.lshell.hapticClick
 import io.github.strongsand.lshell.MonitorPreferences
+import io.github.strongsand.lshell.LocalOrbitMotion
+import io.github.strongsand.lshell.LocalExperience
+import io.github.strongsand.lshell.OrbitMotion
 import io.github.strongsand.lshell.core.model.DishySnapshot
 import android.Manifest
 import android.content.Context
@@ -44,7 +52,6 @@ import androidx.camera.core.CameraSelector
 import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
-import androidx.compose.animation.core.*
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.layout.*
@@ -58,6 +65,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Outline
 import androidx.compose.ui.graphics.Shadow
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
@@ -69,6 +77,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -108,7 +117,7 @@ fun SkyARScreen(snapshot: DishySnapshot, hudVisible: Boolean, onToggleHud: () ->
         val oldNavigation = controller?.isAppearanceLightNavigationBars
         val oldBehavior = controller?.systemBarsBehavior
         controller?.apply {
-            isAppearanceLightStatusBars = !darkTheme
+            isAppearanceLightStatusBars = false
             isAppearanceLightNavigationBars = !darkTheme
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
         }
@@ -149,7 +158,6 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
     val lifecycleState by lifecycleOwner.lifecycle.currentStateFlow.collectAsState()
     val arActive = lifecycleState.isAtLeast(Lifecycle.State.STARTED)
     val colorScheme = MaterialTheme.colorScheme
-    val moonInk = if (io.github.strongsand.lshell.LocalExperience.current.monochrome) Color.White else Color(0xFFD6DFE8)
     val darkTheme = io.github.strongsand.lshell.LocalOrbitDark.current
     val satellitePainter = rememberVectorPainter(OrbitSymbols.SatelliteAlt)
     val generationColors = remember(colorScheme) { SatelliteGeneration.entries.associateWith { it.visualColor(colorScheme) } }
@@ -157,41 +165,55 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
     val haptics = rememberDashHaptics()
     var viewport by remember { mutableStateOf(IntSize.Zero) }
     var cameraErrorText by remember { mutableStateOf<ArUiText?>(null) }
-    val cameraError = cameraErrorText?.resolve { id, args -> stringResource(id, *args) }
+    var cameraRetry by remember { mutableIntStateOf(0) }
 
     val corMonetPrimaria = colorScheme.primary
     val corMonetTerciaria = colorScheme.tertiary
     val corMonetContainer = colorScheme.surfaceContainer
-    val corMonetTexto = colorScheme.onSurface
     // The AR canvas alternates between camera imagery and a black ground fade.
     // Pick the lighter theme content token instead of assuming a surface background.
     val compassInk = if (colorScheme.onSurface.luminance() >= colorScheme.surface.luminance())
         colorScheme.onSurface else colorScheme.surface
 
-    var temPermissoes by remember {
-        mutableStateOf(
-            ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED &&
-                    ContextCompat.checkSelfPermission(context, Manifest.permission.ACCESS_FINE_LOCATION) == PackageManager.PERMISSION_GRANTED
-        )
+    fun granted(permission: String) =
+        ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+
+    var cameraAllowed by remember { mutableStateOf(granted(Manifest.permission.CAMERA)) }
+    var preciseLocationAllowed by remember { mutableStateOf(granted(Manifest.permission.ACCESS_FINE_LOCATION)) }
+    var permissionsRequested by rememberSaveable { mutableStateOf(false) }
+    fun updatePermissions() {
+        cameraAllowed = granted(Manifest.permission.CAMERA)
+        preciseLocationAllowed = granted(Manifest.permission.ACCESS_FINE_LOCATION)
     }
 
-    val launcher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { res ->
-        temPermissoes = res[Manifest.permission.CAMERA] == true &&
-                res[Manifest.permission.ACCESS_FINE_LOCATION] == true
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        updatePermissions()
+    }
+    fun requestPermissions() {
+        val missing = buildList {
+            if (!cameraAllowed) add(Manifest.permission.CAMERA)
+            if (!preciseLocationAllowed) {
+                add(Manifest.permission.ACCESS_FINE_LOCATION)
+                add(Manifest.permission.ACCESS_COARSE_LOCATION)
+            }
+        }
+        if (missing.isNotEmpty()) launcher.launch(missing.toTypedArray())
     }
 
-    LaunchedEffect(Unit) {
-        if (!temPermissoes) {
-            launcher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.ACCESS_FINE_LOCATION))
+    LaunchedEffect(arActive) {
+        if (arActive) {
+            updatePermissions()
+            if (!permissionsRequested) {
+                permissionsRequested = true
+                requestPermissions()
+            }
         }
     }
 
     var localizacaoUsuario by remember { mutableStateOf<Location?>(null) }
     var latestGpsFix by remember { mutableStateOf<Location?>(null) }
     var gpsProviderEnabled by remember { mutableStateOf(false) }
-    val gpsQuality = rememberArGpsQuality(latestGpsFix, temPermissoes && gpsProviderEnabled)
+    val gpsQuality = rememberArGpsQuality(latestGpsFix, preciseLocationAllowed && gpsProviderEnabled)
     var statusGpsText by remember { mutableStateOf(ArUiText(R.string.editorial_gps_search)) }
     val statusGps = statusGpsText.resolve { id, args -> stringResource(id, *args) }
     var faseCalibracao by remember { mutableStateOf<FaseCalibracao>(FaseCalibracao.Desativada) }
@@ -210,9 +232,15 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
     var rawSensorAzimute by remember { mutableFloatStateOf(0f) }
     var cameraElevacao by remember { mutableFloatStateOf(0f) }
     var cameraRoll by remember { mutableFloatStateOf(0f) }
+    var sensorPoseReady by remember { mutableStateOf(false) }
 
-    DisposableEffect(temPermissoes) {
-        if (!temPermissoes) return@DisposableEffect onDispose {}
+    DisposableEffect(preciseLocationAllowed, arActive) {
+        if (!preciseLocationAllowed) {
+            localizacaoUsuario = null
+            latestGpsFix = null
+            faseCalibracao = FaseCalibracao.Desativada
+        }
+        if (!preciseLocationAllowed || !arActive) return@DisposableEffect onDispose {}
 
         val locationManager = context.getSystemService(Context.LOCATION_SERVICE) as LocationManager
 
@@ -220,7 +248,7 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
             override fun onLocationChanged(loc: Location) {
                 if (loc.provider == LocationManager.GPS_PROVIDER) latestGpsFix = loc
                 val atual = localizacaoUsuario
-                if (atual == null || loc.provider == LocationManager.GPS_PROVIDER || loc.accuracy <= atual.accuracy) {
+                if (ArLocationPolicy.accepts(atual?.asFix(), loc.asFix(), SystemClock.elapsedRealtimeNanos())) {
                     localizacaoUsuario = loc
                     statusGpsText = if (loc.hasAccuracy()) ArUiText(R.string.editorial_gps_accuracy, listOf(loc.accuracy.toInt())) else ArUiText(R.string.editorial_gps_available)
                 }
@@ -253,6 +281,9 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
                     else -> {}
                 }
             }
+            // Android 8 and 9 still call this method, which has no default body there.
+            @Deprecated("Deprecated in Java")
+            override fun onStatusChanged(provider: String?, status: Int, extras: android.os.Bundle?) = Unit
             override fun onProviderEnabled(provider: String) {
                 if (provider == LocationManager.GPS_PROVIDER) gpsProviderEnabled = true
             }
@@ -267,17 +298,22 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
 
         try {
             gpsProviderEnabled = locationManager.isProviderEnabled(LocationManager.GPS_PROVIDER)
-            latestGpsFix = locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER)
-            val ultima = latestGpsFix ?: locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER)
+            if (!gpsProviderEnabled) statusGpsText = ArUiText(R.string.editorial_gps_disabled)
+            latestGpsFix = if (gpsProviderEnabled) locationManager.getLastKnownLocation(LocationManager.GPS_PROVIDER) else null
+            val rede = runCatching { locationManager.getLastKnownLocation(LocationManager.NETWORK_PROVIDER) }.getOrNull()
+            val ultima = rede?.takeIf {
+                ArLocationPolicy.accepts(latestGpsFix?.asFix(), it.asFix(), SystemClock.elapsedRealtimeNanos())
+            } ?: latestGpsFix
             ultima?.let {
                 localizacaoUsuario = it
                 statusGpsText = if (it.hasAccuracy()) ArUiText(R.string.editorial_initial_accuracy, listOf(it.accuracy.toInt()))
                     else ArUiText(R.string.editorial_initial_location)
             }
 
-            locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 1f, locationListener)
+            // No minimum distance: with the phone standing still, the fix must be renewed before it expires.
+            locationManager.requestLocationUpdates(LocationManager.GPS_PROVIDER, 1000L, 0f, locationListener)
             if (locationManager.isProviderEnabled(LocationManager.NETWORK_PROVIDER)) {
-                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000L, 1f, locationListener)
+                locationManager.requestLocationUpdates(LocationManager.NETWORK_PROVIDER, 1000L, 0f, locationListener)
             }
         } catch (_: SecurityException) {}
 
@@ -297,8 +333,15 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
             GeomagneticField(loc.latitude.toFloat(), loc.longitude.toFloat(), loc.altitude.toFloat(), System.currentTimeMillis()).declination
         } ?: 0f
     }
-    val cameraAzimute = remember(rawSensorAzimute, offsetAzimute, temBussolaFisica, declinacao) {
-        normalizarGraus(rawSensorAzimute + if (temBussolaFisica) declinacao else offsetAzimute)
+    // The sensor reports about 50 times per second. The pose is read only while drawing, on touch or
+    // inside derivedStateOf, so the screen recomposes when a result changes and not at every event.
+    val declinacaoAtual by rememberUpdatedState(declinacao)
+    val cameraAzimute by remember {
+        derivedStateOf { normalizarGraus(rawSensorAzimute + if (temBussolaFisica) declinacaoAtual else offsetAzimute) }
+    }
+    val cameraPose = remember { { ArCameraPose(cameraAzimute, cameraElevacao, cameraRoll) } }
+    val hudAngles = remember {
+        derivedStateOf { if (sensorPoseReady) cameraAzimute.toInt() to cameraElevacao.toInt() else null }
     }
 
     val sensorManager = remember { context.getSystemService(Context.SENSOR_SERVICE) as SensorManager }
@@ -308,26 +351,26 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
     val statusSatelites = statusSatelitesText.resolve { id, args -> stringResource(id, *args) }
     var catalogoTLE by remember { mutableStateOf<List<TLE>>(emptyList()) }
     var catalogRetry by remember { mutableIntStateOf(0) }
+    var catalogLoading by remember { mutableStateOf(true) }
     var maxDistanceKm by rememberSaveable {
         mutableIntStateOf(MonitorPreferences.arMaxDistanceKm(context))
     }
     var showNames by rememberSaveable { mutableStateOf(true) }
     var showTrails by rememberSaveable { mutableStateOf(false) }
     var reduceEffects by rememberSaveable { mutableStateOf(false) }
-    val spatialEffects = io.github.strongsand.lshell.LocalOrbitMotion.current && !reduceEffects
+    val motion = LocalOrbitMotion.current
+    val spatialEffects = motion && !reduceEffects && arActive
     var selectedOrbitKey by rememberSaveable { mutableStateOf<String?>(null) }
     var linkEstimate by remember { mutableStateOf(ArLinkEstimate(ArCandidateStatus.NO_LOCATION)) }
     var estimateDishId by remember { mutableStateOf("") }
     var orbitFrameTimeMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     val latestSnapshot by rememberUpdatedState(snapshot)
     val latestObserver by rememberUpdatedState(localizacaoUsuario)
-    val locationAllowed by rememberUpdatedState(temPermissoes)
-    val currentLinkInput = remember(snapshot, localizacaoUsuario, temPermissoes, orbitFrameTimeMs, arActive) {
-        arLinkInputs(snapshot, localizacaoUsuario, temPermissoes)
+    val locationAllowed by rememberUpdatedState(preciseLocationAllowed)
+    val currentLinkInput = remember(snapshot, localizacaoUsuario, preciseLocationAllowed, orbitFrameTimeMs, arActive) {
+        arLinkInputs(snapshot, localizacaoUsuario, preciseLocationAllowed)
     }
-    val effectiveEstimate = if (!io.github.strongsand.lshell.CandidatePublicationPolicy.ESTIMATED_AR_LINK)
-        ArLinkEstimate(ArCandidateStatus.NO_LIVE_DISH)
-        else ArLinkCandidatePolicy.inputStatus(currentLinkInput)?.let { ArLinkEstimate(it) }
+    val effectiveEstimate = ArLinkCandidatePolicy.inputStatus(currentLinkInput)?.let { ArLinkEstimate(it) }
         ?: if (estimateDishId == snapshot.deviceInfo.id && arActive) linkEstimate
         else ArLinkEstimate(ArCandidateStatus.NO_LIVE_DISH)
 
@@ -335,10 +378,11 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
     val animacoesDescoberta = remember { mutableStateMapOf<String, Long>() }
     var overlayEnabled by rememberSaveable { mutableStateOf(false) }
     var overlayProjection by remember { mutableStateOf<DishyMapProjection?>(null) }
-    var overlayCells by remember { mutableStateOf<List<DishyOverlayCell>>(emptyList()) }
+    var overlayPoints by remember { mutableStateOf<ArObstructionPoints?>(null) }
     var overlayLoading by remember { mutableStateOf(false) }
     LaunchedEffect(overlayEnabled) {
-        overlayProjection = null; overlayCells = emptyList()
+        overlayProjection = null
+        overlayPoints = null
         if (overlayEnabled) {
             overlayLoading = true
             val client = io.github.strongsand.lshell.core.network.grpc.DishyGrpcClient()
@@ -346,11 +390,25 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
                 val map = client.fetchObstructionMap().getOrNull()
                 withContext(Dispatchers.Default) {
                     val projection = map?.let(DishyMapProjection::from)
-                    projection to projection?.cells().orEmpty()
-                }.let { (projection, cells) -> overlayProjection = projection; overlayCells = cells }
+                    projection to projection?.let { ArObstructionPoints(it.degreesPerCell, it.cells()) }
+                }.let { (projection, points) ->
+                    overlayProjection = projection
+                    overlayPoints = points
+                }
             } finally { client.close(); overlayLoading = false }
         }
     }
+    val clearSky = healthColors(HealthTone.GOOD).foreground
+    val partialSky = healthColors(HealthTone.CAUTION).foreground
+    val overlayColors = remember(colorScheme, clearSky, partialSky) {
+        mapOf(
+            DishySkyRegion.CLEAR to clearSky,
+            DishySkyRegion.PARTIAL to partialSky,
+            DishySkyRegion.OBSTRUCTED to colorScheme.error,
+            DishySkyRegion.UNMAPPED to colorScheme.onSurfaceVariant
+        )
+    }
+    val overlayPaint = remember { Paint(Paint.ANTI_ALIAS_FLAG).apply { strokeCap = Paint.Cap.ROUND } }
     var onlyDishView by rememberSaveable { mutableStateOf(false) }
     var generationFilter by rememberSaveable { mutableStateOf<SatelliteGeneration?>(null) }
     val generationLabels = SatelliteGeneration.entries.associateWith { generationLabel(it) }
@@ -371,9 +429,11 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
         }
     }
     LaunchedEffect(catalogRetry) {
+        catalogLoading = true
         statusSatelitesText = ArUiText(R.string.editorial_satellite_downloading)
         val tles = StarlinkOrbitTracker.carregarTLEs(context)
         catalogoTLE = tles
+        catalogLoading = false
         statusSatelitesText = if (tles.isNotEmpty()) ArUiText(R.string.editorial_satellite_count, listOf(tles.size)) else ArUiText(R.string.editorial_catalog_error)
     }
 
@@ -415,16 +475,14 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
                         nowMs = nowMs
                     )
                     // Rank the full visible sky, NEVER a generation/distance/camera-filtered subset.
-                    if (io.github.strongsand.lshell.CandidatePublicationPolicy.ESTIMATED_AR_LINK &&
-                        (inputChanged || elapsedMs - lastForecastAt >= ArLinkCandidatePolicy.ESTIMATE_INTERVAL_MS)) {
+                    if (inputChanged || elapsedMs - lastForecastAt >= ArLinkCandidatePolicy.ESTIMATE_INTERVAL_MS) {
                         val shortlist = ArLinkCandidatePolicy.rank(visible, input, nowMs).take(ArLinkCandidatePolicy.MAX_FORECASTS)
                         forecasts = StarlinkOrbitTracker.candidateForecasts(catalogoTLE, shortlist.map { it.satellite },
                             loc.latitude, loc.longitude, loc.altitude, nowMs)
                         lastForecastAt = elapsedMs
                     }
-                    val result = if (io.github.strongsand.lshell.CandidatePublicationPolicy.ESTIMATED_AR_LINK)
-                        ArLinkCandidatePolicy.estimate(visible, input, nowMs, forecasts, previousKey.takeUnless { inputChanged })
-                        else ArLinkEstimate(ArCandidateStatus.NO_LIVE_DISH)
+                    val result = ArLinkCandidatePolicy.estimate(visible, input, nowMs, forecasts,
+                        previousKey.takeUnless { inputChanged })
                     Triple(visible, StarlinkOrbitTracker.calcularAstroPosicoes(loc.latitude, loc.longitude), result)
                 }
                 previousKey = estimate.candidates.firstOrNull()?.satellite?.orbitKey
@@ -444,7 +502,8 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
         }
     }
 
-    DisposableEffect(sensorManager, displayView) {
+    DisposableEffect(sensorManager, displayView, arActive) {
+        if (!arActive) return@DisposableEffect onDispose {}
         val rotationSensor = sensorManager.getDefaultSensor(Sensor.TYPE_ROTATION_VECTOR)
             ?: sensorManager.getDefaultSensor(Sensor.TYPE_GAME_ROTATION_VECTOR)
 
@@ -464,6 +523,7 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
                 rawSensorAzimute = pose.azimuth
                 cameraElevacao = pose.elevation
                 cameraRoll = pose.roll
+                sensorPoseReady = true
             }
 
             override fun onAccuracyChanged(sensor: Sensor?, accuracy: Int) {}
@@ -476,14 +536,14 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
         onDispose { sensorManager.unregisterListener(listener) }
     }
 
-    val cameraBinding = remember {
+    val cameraBinding = remember(lifecycleOwner, cameraAllowed, cameraRetry) {
         object {
             var active = true
             var provider: ProcessCameraProvider? = null
             var preview: Preview? = null
         }
     }
-    DisposableEffect(lifecycleOwner) {
+    DisposableEffect(cameraBinding) {
         cameraBinding.active = true
         onDispose {
             cameraBinding.active = false
@@ -496,10 +556,15 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
     var scanFrame by remember { mutableLongStateOf(SystemClock.uptimeMillis()) }
     val fovVerticalForScan = if (viewport.width > 0) 60f * viewport.height / viewport.width else 100f
     // Discovery and spatial rendering belong to the AR layer, not to the optional HUD.
-    val visibleNames = displayedSatellites.filter { sat ->
-        val az = ((sat.azimute - cameraAzimute + 540f) % 360f) - 180f
-        abs(az) <= 60f / 1.4f && abs(sat.elevacao - cameraElevacao) <= fovVerticalForScan / 1.4f
-    }.map { it.nome }
+    val satellitesShown = displayedSatellites // The list itself, so results never mix two filters.
+    val visibleNames by remember(satellitesShown, fovVerticalForScan) {
+        derivedStateOf {
+            satellitesShown.filter { sat ->
+                val az = ((sat.azimute - cameraAzimute + 540f) % 360f) - 180f
+                abs(az) <= 60f / 1.4f && abs(sat.elevacao - cameraElevacao) <= fovVerticalForScan / 1.4f
+            }.map { it.nome }
+        }
+    }
     LaunchedEffect(visibleNames, catalogRetry, spatialEffects) {
         if (!spatialEffects) {
             satelitesEscaneados.addAll(visibleNames)
@@ -508,7 +573,6 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
         }
         val now = SystemClock.uptimeMillis()
         val newlyDiscovered = visibleNames.filter { it !in satelitesEscaneados && it !in animacoesDescoberta }
-        if (newlyDiscovered.isNotEmpty()) haptics.perform(DashFeedback.TAP)
         newlyDiscovered.forEach { animacoesDescoberta[it] = now }
     }
     LaunchedEffect(animacoesDescoberta.isNotEmpty(), spatialEffects) {
@@ -523,19 +587,19 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
         }
     }
 
-    val anguloAlvoCluster = remember(displayedSatellites, cameraAzimute) {
-        if (displayedSatellites.isEmpty()) 0f
+    val anguloAlvoCluster by remember(satellitesShown) { derivedStateOf {
+        if (satellitesShown.isEmpty()) 0f
         else {
             var sinSum = 0.0
             var cosSum = 0.0
-            for (sat in displayedSatellites) {
+            for (sat in satellitesShown) {
                 val rad = Math.toRadians((sat.azimute - cameraAzimute).toDouble())
                 sinSum += sin(rad)
                 cosSum += cos(rad)
             }
             normalizarGraus(Math.toDegrees(atan2(sinSum, cosSum)).toFloat())
         }
-    }
+    } }
 
     Box(
         modifier = Modifier
@@ -550,7 +614,7 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
             }
     ) {
         // 1. CÂMERA AO VIVO
-        if (temPermissoes) {
+        if (cameraAllowed) key(cameraBinding) {
             AndroidView(
                 factory = { ctx ->
                     PreviewView(ctx).apply {
@@ -563,22 +627,22 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
                                 return@addListener
                             }
                             cameraBinding.provider = cameraProvider
-                            val preview = Preview.Builder()
-                                .setTargetRotation(displayView.display?.rotation ?: Surface.ROTATION_0).also { builder ->
-                                Camera2Interop.Extender(builder).apply {
-                                    setCaptureRequestOption(
-                                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
-                                        CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
-                                    )
-                                    setCaptureRequestOption(
-                                        CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
-                                        CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
-                                    )
-                                }
-                            }.build().also {
-                                it.setSurfaceProvider(surfaceProvider)
-                            }
                             try {
+                                val preview = Preview.Builder()
+                                    .setTargetRotation(displayView.display?.rotation ?: Surface.ROTATION_0)
+                                    .also { builder ->
+                                        Camera2Interop.Extender(builder).apply {
+                                            setCaptureRequestOption(
+                                                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE,
+                                                CaptureRequest.CONTROL_VIDEO_STABILIZATION_MODE_ON
+                                            )
+                                            setCaptureRequestOption(
+                                                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE,
+                                                CaptureRequest.LENS_OPTICAL_STABILIZATION_MODE_ON
+                                            )
+                                        }
+                                    }
+                                    .build().also { it.setSurfaceProvider(surfaceProvider) }
                                 cameraBinding.preview = preview
                                 cameraProvider.bindToLifecycle(
                                     lifecycleOwner,
@@ -603,17 +667,24 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
 
         // 3. CAMADA DE REALIDADE AUMENTADA (SCANNER DO CÉU + MIRA 6-SIDED COOKIE + DIAMONDS)
         val textMeasurer = rememberTextMeasurer()
-        val focusRadius = with(LocalDensity.current) { 140.dp.toPx() }
+        val density = LocalDensity.current
+        val layoutDirection = LocalLayoutDirection.current
+        val focusRadius = with(density) { minOf(104.dp.toPx(), minOf(viewport.width, viewport.height) * 0.24f) }
+        val reticle = remember(density, layoutDirection) {
+            val diameter = with(density) { 44.dp.toPx() }
+            val outline = DashDesign.cookie.createOutline(Size(diameter, diameter), layoutDirection, density)
+            (outline as Outline.Generic).path
+        }
         // At most one focus label. Reuse the identity for accessible text outside drawing.
-        val focusedSatellite = remember(displayedSatellites, viewport, cameraAzimute, cameraElevacao, focusRadius) {
+        val focusedSatellite by remember(satellitesShown, viewport, focusRadius) { derivedStateOf {
             if (viewport.width <= 0 || viewport.height <= 0) null else {
                 fun distance(sat: SateliteRA): Float {
                     val az = ((sat.azimute - cameraAzimute + 540f) % 360f) - 180f
                     return hypot(az / 60f * viewport.width, (sat.elevacao - cameraElevacao) / 60f * viewport.width)
                 }
-                displayedSatellites.minByOrNull(::distance)?.takeIf { distance(it) < focusRadius }
+                satellitesShown.minByOrNull(::distance)?.takeIf { distance(it) < focusRadius }
             }
-        }
+        } }
         val sunTemplate = stringResource(R.string.ui_ar_sun)
         val moonTemplate = stringResource(R.string.ui_ar_moon)
         val pointSky = stringResource(R.string.ar_point_sky)
@@ -664,6 +735,9 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
             drawRect(Brush.linearGradient(*stops,
                 start = horizonOrigin - normal * (transition * skyShare),
                 end = horizonOrigin + normal * (transition * (1f - skyShare))))
+            if (overlayEnabled) {
+                overlayPoints?.draw(this, cameraAzimute, cameraElevacao, cameraRoll, overlayColors, overlayPaint)
+            }
             val span = hypot(w, h)
             val tangent = Offset(horizon.normalY * span, -horizon.normalX * span)
             drawLine(Color.Black.copy(alpha = 0.55f), horizonOrigin - tangent, horizonOrigin + tangent, 3.dp.toPx())
@@ -744,7 +818,7 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
                             )
                         } else {
                             drawCircle(color = Color(0x22FFFFFF), radius = 22.dp.toPx(), center = Offset(posX, posY))
-                            drawCircle(color = moonInk, radius = 10.dp.toPx(), center = Offset(posX, posY))
+                            drawCircle(color = Color(0xFFD6DFE8), radius = 10.dp.toPx(), center = Offset(posX, posY))
                             drawCircle(color = Color.White, radius = 3.dp.toPx(), center = Offset(posX, posY))
 
                             if (posX + 14.dp.toPx() < w && posY >= 0f && posY < h) drawText(
@@ -769,7 +843,10 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
 
                 rotate(degrees = -cameraRoll, pivot = Offset(centroX, centroY)) {
                     drawCircle(color = corMonetPrimaria.copy(alpha = 0.18f), radius = raioMira * 1.8f, center = Offset(centroX, centroY))
-                    drawCircle(color = corMonetPrimaria, radius = raioMira, center = Offset(centroX, centroY), style = Stroke(2.dp.toPx()))
+                    translate(centroX - raioMira, centroY - raioMira) {
+                        drawPath(reticle, Color.Black.copy(alpha = .68f), style = Stroke(4.dp.toPx()))
+                        drawPath(reticle, corMonetPrimaria, style = Stroke(2.dp.toPx()))
+                    }
 
                     drawLine(
                         color = corMonetPrimaria,
@@ -789,22 +866,6 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
 
             // D) SCANNER DO CÉU E SATÉLITES DESCOBERTOS
             rotate(degrees = -cameraRoll, pivot = Offset(centroX, centroY)) {
-                if (overlayEnabled) overlayCells.forEach { cell ->
-                    val da = ((cell.azimuth - cameraAzimute + 540f) % 360f) - 180f
-                    val de = cell.elevation - cameraElevacao
-                    if (abs(da) <= fovHorizontal / 1.4f && abs(de) <= fovVertical / 1.4f) {
-                        val point = Offset(centroX + da / fovHorizontal * w, centroY - de / fovVertical * h)
-                        val color = when (cell.region) {
-                            DishySkyRegion.CLEAR -> colorScheme.secondary
-                            DishySkyRegion.PARTIAL -> colorScheme.tertiary
-                            else -> colorScheme.error
-                        }
-                        val r = (w / 180f).coerceIn(3.dp.toPx(), 8.dp.toPx())
-                        drawCircle(color.copy(alpha = .22f), r, point)
-                        if (cell.region == DishySkyRegion.OBSTRUCTED)
-                            drawLine(color.copy(alpha = .65f), point - Offset(r / 2, r / 2), point + Offset(r / 2, r / 2), 1.dp.toPx())
-                    }
-                }
                 displayedSatellites.forEach { sat ->
                     var deltaAz = sat.azimute - cameraAzimute
                     while (deltaAz > 180f) deltaAz -= 360f
@@ -842,7 +903,7 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
 
                         if (!spatialEffects || satelitesEscaneados.contains(sat.nome)) {
                             val distCentro = hypot(posX - centroX, posY - centroY)
-                            val emFoco = sat === focusedSatellite && distCentro < focusRadius
+                            val emFoco = sat == focusedSatellite && distCentro < focusRadius
                             val region = overlayProjection?.takeIf { overlayEnabled }?.region(sat.azimute, sat.elevacao)
                             val regionAlpha = if (region == DishySkyRegion.OUTSIDE || region == DishySkyRegion.UNMAPPED) .42f else 1f
                             val iconSize = (if (emFoco) 24.dp else 18.dp).toPx()
@@ -888,25 +949,18 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
                     drawPath(path = pathSeta, color = corMonetPrimaria)
                 }
 
-                val textoAviso = pointSky
-                drawText(
-                    textMeasurer = textMeasurer,
-                    text = textoAviso,
-                    topLeft = Offset(centroX - 58.dp.toPx(), centroY + tamanhoSeta + 20.dp.toPx()),
-                    style = TextStyle(
-                        color = corMonetTexto,
-                        fontSize = 14.sp,
-                        fontWeight = FontWeight.Bold,
-                        background = colorScheme.surfaceContainer.copy(alpha = 0.96f)
-                    )
-                )
+                val label = textMeasurer.measure(pointSky, style = TextStyle(
+                    color = colorScheme.onSurface, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                    background = colorScheme.surfaceContainer.copy(alpha = 0.96f)
+                ), constraints = androidx.compose.ui.unit.Constraints(maxWidth = w.toInt().coerceAtLeast(1)))
+                val labelY = (centroY + tamanhoSeta + 16.dp.toPx()).coerceAtMost((h - label.size.height).coerceAtLeast(0f))
+                drawText(label, topLeft = Offset(centroX - label.size.width / 2f, labelY))
             }
         }
 
-        if (io.github.strongsand.lshell.CandidatePublicationPolicy.ESTIMATED_AR_LINK)
-            ArCandidateOverlay(effectiveEstimate, displayedKeys, cameraAzimute, cameraElevacao, cameraRoll,
-                showNames, showTrails, reduceEffects, arActive)
-        ArSatelliteTapLayer(displayedSatellites, cameraAzimute, cameraElevacao, cameraRoll,
+        ArCandidateOverlay(effectiveEstimate, displayedKeys, cameraPose,
+            showNames, showTrails, reduceEffects, arActive)
+        ArSatelliteTapLayer(displayedSatellites, cameraPose,
             onSelect = { selectedOrbitKey = it })
         val selectedSatellite = satelitesReais.firstOrNull { it.orbitKey == selectedOrbitKey }
         LaunchedEffect(selectedOrbitKey, selectedSatellite == null) {
@@ -916,63 +970,86 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
             effectiveEstimate.candidates.firstOrNull { it.satellite.orbitKey == selectedOrbitKey },
             onDismiss = { selectedOrbitKey = null })
 
-        AnimatedVisibility(hudVisible, modifier = Modifier.fillMaxSize(), enter = fadeIn(tween(DashDesign.motionMillis)),
-            exit = fadeOut(tween(DashDesign.motionMillis))) {
-            ArHud(
-                azimuth = cameraAzimute.toInt(), elevation = cameraElevacao.toInt(),
-                satelliteStatus = if (onlyDishView && catalogoTLE.isNotEmpty())
-                    context.getString(R.string.editorial_satellites_field, displayedSatellites.size) else statusSatelites,
-                gpsStatus = statusGps, sensor = tipoSensor,
-                gpsQuality = gpsQuality, hasCompass = temBussolaFisica,
-                catalogReady = catalogoTLE.isNotEmpty(), phase = faseCalibracao,
-                overlayEnabled = overlayEnabled,
-                overlayStatus = stringResource(if (!overlayEnabled) R.string.overlay_off else if (overlayLoading) R.string.overlay_loading
-                    else if (overlayProjection != null) R.string.overlay_approximate else R.string.overlay_unavailable),
-                onToggleOverlay = { overlayEnabled = !overlayEnabled },
-                onlyDishView = onlyDishView, dishOrientationAvailable = dishOrientationAvailable,
-                onToggleDishView = { onlyDishView = !onlyDishView },
-                generationFilter = generationFilter, onGenerationSelected = { generationFilter = it },
-                maxDistanceKm = maxDistanceKm,
-                onDistanceSelected = { distance ->
-                    maxDistanceKm = distance
-                    MonitorPreferences.setArMaxDistanceKm(context, distance)
-                },
-                bottomInset = bottomInset, onExit = onExit, onHide = onToggleHud,
-                onRefresh = { satelitesEscaneados.clear(); animacoesDescoberta.clear(); catalogRetry++ },
-                onCalibrate = { faseCalibracao = FaseCalibracao.AguardandoGps },
-                onCancelCalibration = { faseCalibracao = FaseCalibracao.Desativada; amostrasRumo.clear(); pontoInicialGps = null },
-                visualControls = { ArVisualControls(showNames, showTrails, reduceEffects,
-                    onNames = { showNames = !showNames }, onTrails = { showTrails = !showTrails },
-                    onReduced = { reduceEffects = !reduceEffects }) },
-                onInspectFocused = focusedSatellite?.let { sat -> { selectedOrbitKey = sat.orbitKey } },
-                inspectFocusedLabel = focusedSatellite?.let { stringResource(R.string.ar_link_inspect, it.nome) }
-            )
+        val hudEnter = if (motion) fadeIn(OrbitMotion.arrive(DashDesign.motionMillis)) else EnterTransition.None
+        val hudExit = if (motion) fadeOut(OrbitMotion.depart(DashDesign.motionMillis)) else ExitTransition.None
+        val technical = LocalExperience.current.technical
+        val catalogDiagnostic = if (technical && catalogoTLE.isEmpty() && !catalogLoading) {
+            StarlinkOrbitTracker.lastDownloadError?.resolve { id, args -> stringResource(id, *args) }
+        } else null
+        AnimatedVisibility(hudVisible, modifier = Modifier.fillMaxSize(), enter = hudEnter, exit = hudExit) {
+            Box(Modifier.fillMaxSize()) {
+                Box(Modifier.fillMaxWidth()
+                    .background(Brush.verticalGradient(listOf(Color.Black.copy(alpha = 0.72f), Color.Transparent)))
+                    .statusBarsPadding().height(24.dp))
+                ArHud(
+                    angles = { hudAngles.value },
+                    satelliteStatus = if (onlyDishView && catalogoTLE.isNotEmpty())
+                        stringResource(R.string.editorial_satellites_field, displayedSatellites.size) else statusSatelites,
+                    gpsStatus = if (preciseLocationAllowed) statusGps else stringResource(R.string.ar_location_permission),
+                    sensor = tipoSensor,
+                    gpsQuality = gpsQuality, hasCompass = temBussolaFisica,
+                    hasPreciseLocation = preciseLocationAllowed, catalogLoading = catalogLoading,
+                    catalogDiagnostic = catalogDiagnostic, phase = faseCalibracao,
+                    overlayEnabled = overlayEnabled,
+                    overlayStatus = stringResource(if (!overlayEnabled) R.string.overlay_off else if (overlayLoading) R.string.overlay_loading
+                        else if (overlayProjection != null) R.string.overlay_approximate else R.string.overlay_unavailable),
+                    onToggleOverlay = { overlayEnabled = !overlayEnabled },
+                    onlyDishView = onlyDishView, dishOrientationAvailable = dishOrientationAvailable,
+                    onToggleDishView = { onlyDishView = !onlyDishView },
+                    generationFilter = generationFilter, onGenerationSelected = { generationFilter = it },
+                    maxDistanceKm = maxDistanceKm,
+                    onDistanceSelected = { distance ->
+                        maxDistanceKm = distance
+                        MonitorPreferences.setArMaxDistanceKm(context, distance)
+                    },
+                    bottomInset = bottomInset, onExit = onExit, onHide = onToggleHud,
+                    onRefresh = {
+                        catalogLoading = true
+                        satelitesEscaneados.clear()
+                        animacoesDescoberta.clear()
+                        catalogRetry++
+                    },
+                    onCalibrate = { faseCalibracao = FaseCalibracao.AguardandoGps },
+                    onCancelCalibration = {
+                        faseCalibracao = FaseCalibracao.Desativada
+                        amostrasRumo.clear()
+                        pontoInicialGps = null
+                    },
+                    visualControls = { ArVisualControls(showNames, showTrails, reduceEffects,
+                        onNames = { showNames = !showNames }, onTrails = { showTrails = !showTrails },
+                        onReduced = { reduceEffects = !reduceEffects }) },
+                    issue = {
+                        when {
+                            !cameraAllowed -> ArIssueCard(
+                                stringResource(R.string.editorial_camera_unavailable),
+                                stringResource(R.string.ar_camera_permission),
+                                stringResource(R.string.editorial_allow_access), ::requestPermissions
+                            )
+                            cameraErrorText != null -> ArIssueCard(
+                                stringResource(R.string.editorial_camera_unavailable),
+                                if (technical) cameraErrorText?.resolve { id, args -> stringResource(id, *args) } else null,
+                                stringResource(R.string.ar_retry_camera)
+                            ) {
+                                cameraErrorText = null
+                                cameraRetry++
+                            }
+                            !preciseLocationAllowed -> ArIssueCard(
+                                stringResource(R.string.ar_precise_location),
+                                stringResource(R.string.ar_location_permission),
+                                stringResource(R.string.editorial_allow_access), ::requestPermissions
+                            )
+                        }
+                    },
+                    onInspectFocused = focusedSatellite?.let { sat -> { selectedOrbitKey = sat.orbitKey } },
+                    inspectFocusedLabel = focusedSatellite?.let { stringResource(R.string.ar_link_inspect, it.nome) }
+                )
+            }
         }
         AnimatedVisibility(!hudVisible,
             modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding().padding(12.dp),
-            enter = fadeIn(tween(DashDesign.motionMillis)), exit = fadeOut(tween(DashDesign.motionMillis))) {
-            ArIconButton(OrbitSymbols.FullscreenExit, androidx.compose.ui.res.stringResource(R.string.editorial_show_ar), onToggleHud,
-                feedback = DashFeedback.TOGGLE_ON)
-        }
-        if (hudVisible && io.github.strongsand.lshell.LocalExperience.current.technical && catalogoTLE.isEmpty()) {
-            StarlinkOrbitTracker.lastDownloadError?.let { detail ->
-                Text(detail.resolve { id, args -> stringResource(id, *args) }, Modifier.align(Alignment.BottomCenter).padding(16.dp), style = MaterialTheme.typography.bodySmall)
-            }
-        }
-        if (hudVisible && (!temPermissoes || cameraError != null)) {
-            Surface(Modifier.align(Alignment.Center).padding(24.dp), shape = DashDesign.section,
-                color = colorScheme.surfaceContainer) {
-                Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                    Text(if (!temPermissoes) androidx.compose.ui.res.stringResource(R.string.editorial_camera_location) else androidx.compose.ui.res.stringResource(R.string.editorial_camera_unavailable), style = MaterialTheme.typography.titleLarge)
-                    Text(if (!temPermissoes) androidx.compose.ui.res.stringResource(R.string.editorial_ar_permission_note)
-                        else stringResource(R.string.editorial_camera_error), style = MaterialTheme.typography.bodyMedium)
-                    if (io.github.strongsand.lshell.LocalExperience.current.technical && cameraError != null)
-                        Text(cameraError.orEmpty(), style = MaterialTheme.typography.bodySmall)
-                    if (!temPermissoes) Button(onClick = hapticClick {
-                        launcher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.ACCESS_FINE_LOCATION))
-                    }) { Text(androidx.compose.ui.res.stringResource(R.string.editorial_allow_access)) }
-                }
-            }
+            enter = hudEnter, exit = hudExit) {
+            ArIconButton(OrbitSymbols.FullscreenExit, stringResource(R.string.editorial_show_ar), onToggleHud,
+                feedback = DashFeedback.TOGGLE_ON, emphasized = true)
         }
     }
 }
@@ -980,6 +1057,9 @@ private fun SkyARContent(snapshot: DishySnapshot, hudVisible: Boolean, onToggleH
 // =========================================================================
 // FUNÇÕES DE FORMAS (PATH BUILDERS)
 // =========================================================================
+
+private fun Location.asFix() = ArFix(provider == LocationManager.GPS_PROVIDER,
+    if (hasAccuracy()) accuracy else null, elapsedRealtimeNanos)
 
 private fun arLinkInputs(snapshot: DishySnapshot, location: Location?, permissions: Boolean): ArLinkInputs {
     val validLocation = location?.takeIf { permissions && it.latitude in -90.0..90.0 && it.longitude in -180.0..180.0 }

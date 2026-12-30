@@ -77,9 +77,7 @@ fun ReportArchiveControls(report: DailyReport? = null, showHeading: Boolean = tr
     }
 
     fun chooseFolder() {
-        picker.launch(Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
-            Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION))
+        picker.launch(archiveFolderIntent())
     }
     val grouped = LocalGroupedSettings.current
     val noteModifier = if (grouped) Modifier.padding(horizontal = 16.dp, vertical = 4.dp) else Modifier
@@ -128,26 +126,47 @@ fun ReportArchiveControls(report: DailyReport? = null, showHeading: Boolean = tr
         confirmButton = { TextButton(onClick = hapticClick { helpOpen = false }) { Text(stringResource(R.string.traffic_back)) } })
 }
 
-/** Manual export only. Folder, format and automatic-export settings stay in Settings. */
+private fun archiveFolderIntent() = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).addFlags(
+    Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+        Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
+
+/** Opens the system folder picker and continues with [onReady] once the folder is saved. */
+@Composable internal fun rememberArchiveFolderPicker(onError: () -> Unit, onReady: () -> Unit): () -> Unit {
+    val context = LocalContext.current
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val uri = result.data?.data
+        if (result.resultCode == Activity.RESULT_OK && uri != null)
+            runCatching { ReportArchive.selectFolder(context, uri, result.data!!.flags) }.fold({ onReady() }, { onError() })
+    }
+    return { runCatching { picker.launch(archiveFolderIntent()) }.onFailure { onError() } }
+}
+
+/** Manual export only. Without a folder it opens the system picker and then exports. Folder, format and automatic-export settings stay in Settings. */
 @Composable internal fun ReportExportAction(report: DailyReport) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var busy by remember { mutableStateOf(false) }
-    androidx.compose.material3.IconButton(enabled = !busy, onClick = {
-        if (ReportArchivePreferences(context).tree == null) {
-            android.widget.Toast.makeText(context, context.getString(R.string.reports_select_folder), android.widget.Toast.LENGTH_LONG).show()
-        } else {
-            busy = true
-            scope.launch {
-                try {
-                    ReportArchive.export(context, report)
-                    android.widget.Toast.makeText(context, context.getString(R.string.archive_exported), android.widget.Toast.LENGTH_SHORT).show()
-                } catch (cancelled: CancellationException) { throw cancelled }
-                catch (_: Exception) {
-                    ReportArchivePreferences(context).failed()
-                    android.widget.Toast.makeText(context, context.getString(R.string.settings_folder_error), android.widget.Toast.LENGTH_LONG).show()
-                } finally { busy = false }
-            }
+    fun toast(message: Int, length: Int = android.widget.Toast.LENGTH_LONG) =
+        android.widget.Toast.makeText(context, context.getString(message), length).show()
+    fun export() {
+        busy = true
+        scope.launch {
+            try {
+                ReportArchive.export(context, report)
+                toast(R.string.archive_exported, android.widget.Toast.LENGTH_SHORT)
+            } catch (cancelled: CancellationException) { throw cancelled }
+            catch (_: Exception) {
+                ReportArchivePreferences(context).failed()
+                toast(R.string.settings_folder_error)
+            } finally { busy = false }
+        }
+    }
+    val pickFolder = rememberArchiveFolderPicker(onError = { toast(R.string.archive_access_error) }) { export() }
+    androidx.compose.material3.IconButton(enabled = !busy, onClick = hapticClick {
+        if (ReportArchivePreferences(context).tree != null) export()
+        else {
+            toast(R.string.reports_select_folder)
+            pickFolder()
         }
     }) {
         androidx.compose.material3.Icon(OrbitSymbols.FileUpload,

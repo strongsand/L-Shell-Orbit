@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="daily_outages">Caídas de Starlink</string>
+    <string name="daily_offline_time">Tiempo sin conexión</string>
+    <string name="daily_online_time">Tiempo con conexión</string>
+    <string name="daily_availability_note">del tiempo con datos, Starlink estuvo conectada</string>
+    <string name="daily_gap_note">Los períodos sin datos no cuentan para la disponibilidad. Solo cuenta como caída cuando la antena respondió que no tenía conexión.</string>
+    <string name="daily_out_of_range_total">Sin datos durante %1$s</string>
+    <string name="daily_out_of_range_note">El móvil no alcanzó la antena en estos horarios, por ejemplo fuera de casa. No cuentan como caídas.</string>
+    <string name="daily_link_lost">Starlink sin conexión</string>
+    <string name="daily_link_restored">Conexión de Starlink restablecida</string>
+    <string name="router_clients_unavailable">Lista de dispositivos no disponible</string>
+    <string name="router_clients_partial">La lista puede estar incompleta: el router no respondió a esta consulta.</string>
+</resources>

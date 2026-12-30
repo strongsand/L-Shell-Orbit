@@ -6,14 +6,12 @@
     <string name="ui_the_dish_is_not_responding_right_now">The dish is not responding right now.</string>
     <string name="ui_signal_below_the_expected_noise_floor">Signal below the expected noise floor.</string>
     <string name="ui_no_relevant_condition_detected">No relevant condition detected.</string>
-    <string name="ui_physical_installation">Physical installation</string>
     <string name="ui_mast">Mast</string>
     <string name="ui_not_vertical">Not vertical</string>
     <string name="ui_no_alert">No alert</string>
     <string name="ui_azimuth">Azimuth</string>
     <string name="ui_elevation">Elevation</string>
     <string name="ui_not_provided">Not provided</string>
-    <string name="ui_operation">Operation</string>
     <string name="ui_thermal_throttling">Thermal throttling</string>
     <string name="ui_power_supply_throttling">Power supply throttling</string>
     <string name="ui_state">State</string>
@@ -35,7 +33,6 @@
     <string name="ui_period_month">30 days</string>
     <string name="ui_tap_the_chart_to_explore_each_reading">Tap the chart to explore each reading</string>
     <string name="ui_waiting_for_the_next_reading_to_draw_the_charts">Waiting for the next reading to draw the charts…</string>
-    <string name="ui_alignment_error">No live reading: %1$s</string>
     <string name="ui_align_dish">Align dish</string>
     <string name="ui_move_slowly_and_follow_the_pointer">Move slowly and follow the pointer.</string>
     <string name="ui_waiting_for_the_dish">Waiting for the dish…</string>
@@ -82,7 +79,7 @@
     <string name="ui_estimated_upload">Estimated upload</string>
     <string name="ui_estimated_total">Estimated total</string>
     <string name="ui_duration">Duration</string>
-    <string name="ui_data_use_is_estimated_from_the_average_throughput_and_duration_of">Data use is estimated from the average throughput and duration of each test.</string>
+    <string name="ui_data_use_is_estimated_from_the_average_throughput_and_duration_of">Data use is estimated from the average speed and duration of each test.</string>
     <string name="ui_download_per_test">Download per test</string>
     <string name="ui_upload_per_test">Upload per test</string>
     <string name="ui_latency_per_test">Latency per test</string>
@@ -93,7 +90,7 @@
     <string name="ui_minimum_upload">Minimum upload</string>
     <string name="ui_maximum_upload">Maximum upload</string>
     <string name="ui_download_range">Download range</string>
-    <string name="ui_latency_p95">Latency p95</string>
+    <string name="ui_latency_p95" formatted="false">Latency: 95% of readings below</string>
     <string name="ui_latency_range">Latency range</string>
     <string name="ui_peak_packet_loss">Peak packet loss</string>
     <string name="ui_tests_with_packet_loss">Tests with packet loss</string>

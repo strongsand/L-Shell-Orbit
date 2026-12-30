@@ -61,51 +61,49 @@ internal object OccurrenceHistory {
 
 @OptIn(ExperimentalLayoutApi::class, ExperimentalMaterial3Api::class)
 @Composable
-internal fun OccurrenceHistoryScreen(modifier: Modifier, onBack: (() -> Unit)?) {
+internal fun OccurrenceHistoryScreen(modifier: Modifier) {
     val context = LocalContext.current
+    val antennas by AntennaProfiles.state.collectAsState()
+    val scope = antennas.viewed
     var offset by rememberSaveable { mutableIntStateOf(0) }
     var revision by remember { mutableIntStateOf(0) }
     var categoryName by rememberSaveable { mutableStateOf(OccurrenceCategory.ALL.name) }
     var filterOpen by rememberSaveable { mutableStateOf(false) }
     var occurrences by remember { mutableStateOf(emptyList<HistoryOccurrence>()) }
-    var loadedDate by remember { mutableStateOf<LocalDate?>(null) }
+    var loadedFor by remember { mutableStateOf<Pair<LocalDate, AntennaScope>?>(null) }
     val category = OccurrenceCategory.valueOf(categoryName)
     val date = LocalDate.now().plusDays(offset.toLong())
-    val request = date to revision
+    val request = Triple(date, revision, scope)
     var loadStatus by remember { mutableStateOf(UiLoadStatus(request)) }
     val phase = loadStatus.phaseFor(request)
     val loading = phase == UiLoadPhase.LOADING
     val failed = phase == UiLoadPhase.ERROR
-    LaunchedEffect(date, revision) {
+    LaunchedEffect(date, revision, scope) {
         loadStatus = UiLoadStatus(request)
         val result = readUiList { withContext(Dispatchers.IO) {
             val zone = ZoneId.systemDefault()
             val start = date.atStartOfDay(zone).toInstant().toEpochMilli()
             val end = minOf(date.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli(), System.currentTimeMillis())
-            val report = DailyReportGenerator.generate(context, start, end)
+            val report = DailyReportGenerator.generate(context, start, end, scope)
             HistoryStore(context).use { store -> OccurrenceHistory.compose(report.timeline,
-                store.eventsBetween(start, end), TestHistory.between(store, start, end)) }
+                store.eventsBetween(start, end, scope), TestHistory.between(store, start, end, scope)) }
         } }
         result.fold(onSuccess = {
-            occurrences = it; loadedDate = date; loadStatus = UiLoadStatus(request).completed(it.isEmpty())
+            occurrences = it; loadedFor = date to scope; loadStatus = UiLoadStatus(request).completed(it.isEmpty())
         }, onFailure = { loadStatus = UiLoadStatus(request).failed() })
     }
-    val currentOccurrences = if (loadedDate == date) occurrences else emptyList()
+    val currentOccurrences = if (loadedFor == date to scope) occurrences else emptyList()
     val shown = remember(currentOccurrences, category) { currentOccurrences.filter { category == OccurrenceCategory.ALL || it.category == category } }
     LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        antennaSelector(antennas)
         item("header") {
             Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (onBack != null) IconButton(onClick = hapticClick(action = onBack)) {
-                        Icon(OrbitSymbols.ArrowBack, stringResource(R.string.antenna_back))
-                    }
-                    Text(stringResource(R.string.function_history), Modifier.weight(1f).semantics { heading() },
-                        style = MaterialTheme.typography.headlineSmall)
+                    Text(stringResource(R.string.product_history_subtitle), Modifier.weight(1f),
+                        style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     IconButton(onClick = hapticClick { filterOpen = true }) { Icon(OrbitSymbols.FilterList, stringResource(R.string.antenna_filters)) }
                     IconButton(enabled = !loading, onClick = hapticClick { revision++ }) { Icon(OrbitSymbols.Refresh, stringResource(R.string.traffic_refresh)) }
                 }
-                Text(stringResource(R.string.product_history_subtitle), style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     IconButton(onClick = hapticClick { offset-- }) { Icon(OrbitSymbols.ChevronLeft, stringResource(R.string.product_previous_day)) }
                     Text(DateFormat.getDateInstance(DateFormat.MEDIUM).format(Date(date.atStartOfDay(ZoneId.systemDefault()).toInstant().toEpochMilli())),

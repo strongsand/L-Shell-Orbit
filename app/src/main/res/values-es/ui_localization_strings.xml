@@ -6,14 +6,12 @@
     <string name="ui_the_dish_is_not_responding_right_now">La antena no responde en este momento.</string>
     <string name="ui_signal_below_the_expected_noise_floor">Señal por debajo del nivel de ruido esperado.</string>
     <string name="ui_no_relevant_condition_detected">No se detectaron condiciones relevantes.</string>
-    <string name="ui_physical_installation">Instalación física</string>
     <string name="ui_mast">Mástil</string>
     <string name="ui_not_vertical">Fuera de la vertical</string>
     <string name="ui_no_alert">Sin alerta</string>
     <string name="ui_azimuth">Azimut</string>
     <string name="ui_elevation">Elevación</string>
     <string name="ui_not_provided">No disponible</string>
-    <string name="ui_operation">Funcionamiento</string>
     <string name="ui_thermal_throttling">Limitación térmica</string>
     <string name="ui_power_supply_throttling">Fuente limitada</string>
     <string name="ui_state">Estado</string>
@@ -35,7 +33,6 @@
     <string name="ui_period_month">30 días</string>
     <string name="ui_tap_the_chart_to_explore_each_reading">Toca el gráfico para explorar cada lectura</string>
     <string name="ui_waiting_for_the_next_reading_to_draw_the_charts">Esperando la próxima lectura para dibujar los gráficos…</string>
-    <string name="ui_alignment_error">Sin lectura en tiempo real: %1$s</string>
     <string name="ui_align_dish">Alinear antena</string>
     <string name="ui_move_slowly_and_follow_the_pointer">Muévete despacio y sigue el indicador.</string>
     <string name="ui_waiting_for_the_dish">Esperando la antena…</string>
@@ -82,7 +79,7 @@
     <string name="ui_estimated_upload">Subida estimada</string>
     <string name="ui_estimated_total">Total estimado</string>
     <string name="ui_duration">Duración</string>
-    <string name="ui_data_use_is_estimated_from_the_average_throughput_and_duration_of">El consumo se estima a partir del tráfico medio y la duración de cada prueba.</string>
+    <string name="ui_data_use_is_estimated_from_the_average_throughput_and_duration_of">El consumo se estima a partir de la velocidad media y la duración de cada prueba.</string>
     <string name="ui_download_per_test">Descarga por prueba</string>
     <string name="ui_upload_per_test">Subida por prueba</string>
     <string name="ui_latency_per_test">Latencia por prueba</string>
@@ -93,7 +90,7 @@
     <string name="ui_minimum_upload">Subida mínima</string>
     <string name="ui_maximum_upload">Subida máxima</string>
     <string name="ui_download_range">Rango de descarga</string>
-    <string name="ui_latency_p95">Latencia p95</string>
+    <string name="ui_latency_p95" formatted="false">Latencia: 95% de las lecturas por debajo de</string>
     <string name="ui_latency_range">Rango de latencia</string>
     <string name="ui_peak_packet_loss">Pérdida máxima</string>
     <string name="ui_tests_with_packet_loss">Pruebas con pérdida</string>

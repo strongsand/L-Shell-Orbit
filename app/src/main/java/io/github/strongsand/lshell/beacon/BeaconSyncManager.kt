@@ -12,6 +12,19 @@ import kotlin.coroutines.coroutineContext
 /** One import/ACK stream per process, shared by foreground and background callers. */
 internal object BeaconSyncGate {
     val mutex = Mutex()
+
+    /** Waits for an import of the previous Beacon to stop before another one takes its place. */
+    suspend fun configure(preferences: BeaconPreferences, device: BeaconDevice, saveCredentials: () -> Unit = {}) =
+        mutex.withLock {
+            saveCredentials()
+            val previous = preferences.configuredBeacon() ?: preferences.pairedBeacon()?.device
+            if (previous?.id != device.id) preferences.clearPairing()
+            preferences.saveConfiguredBeacon(device)
+        }
+
+    /** After the pairing is cleared an import stops at its next check; its last ACK may still be saved. */
+    suspend fun forgetCursor(preferences: BeaconPreferences, beaconId: String) =
+        mutex.withLock { preferences.clearCursor(beaconId) }
 }
 
 interface BeaconHistorySink : AutoCloseable {
@@ -22,8 +35,9 @@ interface BeaconHistorySink : AutoCloseable {
 interface BeaconSyncCursor {
     fun configuredBeacon(): BeaconDevice?
     fun pairedBeacon(): PairedBeacon?
-    fun lastSyncedSequence(): Long
-    fun setLastSyncedSequence(sequence: Long)
+    /** Zero unless the saved cursor was confirmed by this same Beacon: sequences restart on another one. */
+    fun lastSyncedSequence(beaconId: String): Long
+    fun setLastSyncedSequence(beaconId: String, sequence: Long)
 }
 
 data class BeaconHistoryInfo(
@@ -57,8 +71,9 @@ class BeaconSyncManager(
     private val historyStore: BeaconHistorySink,
     private val preferences: BeaconSyncCursor,
     private val transport: BeaconSyncTransport,
-    private val onHistoryPersisted: (start: Long, endExclusive: Long) -> Unit = { _, _ -> },
-    private val log: (String) -> Unit = { Log.i(TAG, it) }
+    private val onHistoryPersisted: (start: Long, endExclusive: Long, dishIds: Set<String?>) -> Unit = { _, _, _ -> },
+    private val log: (String) -> Unit = { Log.i(TAG, it) },
+    private val selfGuard: BeaconSelfGuard? = null
 ) : AutoCloseable {
     suspend fun synchronize(
         device: BeaconDevice,
@@ -66,6 +81,7 @@ class BeaconSyncManager(
         onProgress: (processed: Long, total: Long) -> Unit = { _, _ -> }
     ): Result<BeaconSyncResult> = withContext(Dispatchers.IO) { BeaconSyncGate.mutex.withLock { runCatching {
         coroutineContext.ensureActive()
+        selfGuard?.requireRemote(device)
         require((preferences.configuredBeacon() ?: preferences.pairedBeacon()?.device)?.id == device.id) {
             "Beacon configuration changed."
         }
@@ -74,7 +90,7 @@ class BeaconSyncManager(
         log("BEACON_HISTORY_INFO")
         require(info.protocolVersion == 1) { "Versão do protocolo Beacon incompatível." }
         require(info.recordVersion == 1) { "Versão de registro do Beacon incompatível." }
-        val acknowledgedCursor = preferences.lastSyncedSequence().coerceAtLeast(0L)
+        val acknowledgedCursor = preferences.lastSyncedSequence(device.id).coerceAtLeast(0L)
         val persistedCursor = historyStore.latestBeaconSequence(device.id).coerceAtLeast(0L)
         var cursor = maxOf(acknowledgedCursor, persistedCursor)
         val initialCursor = cursor
@@ -99,7 +115,7 @@ class BeaconSyncManager(
         if (persistedCursor > acknowledgedCursor) {
             transport.acknowledge(device, persistedCursor).getOrThrow()
             log("SYNC_ACK_OK")
-            preferences.setLastSyncedSequence(persistedCursor)
+            preferences.setLastSyncedSequence(device.id, persistedCursor)
         }
         var imported = 0
         var pages = 0
@@ -128,7 +144,7 @@ class BeaconSyncManager(
             if (pageImported > 0 && ordered.isNotEmpty()) {
                 val firstTimestamp = ordered.minOf { it.timestampMillis }
                 val lastTimestamp = ordered.maxOf { it.timestampMillis }
-                runCatching { onHistoryPersisted(firstTimestamp, lastTimestamp + 1L) }
+                runCatching { onHistoryPersisted(firstTimestamp, lastTimestamp + 1L, ordered.mapTo(HashSet()) { it.dishId }) }
                     .onFailure { log("REPORT_STALE_MARK_FAILED=${it.javaClass.simpleName}") }
             }
             log("SYNC_PERSIST_OK")
@@ -139,7 +155,7 @@ class BeaconSyncManager(
                 }
                 transport.acknowledge(device, confirmed).getOrThrow()
                 log("SYNC_ACK_OK")
-                preferences.setLastSyncedSequence(confirmed)
+                preferences.setLastSyncedSequence(device.id, confirmed)
                 cursor = confirmed
                 pages++
                 onPageAcknowledged(pages)

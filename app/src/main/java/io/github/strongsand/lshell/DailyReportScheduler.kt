@@ -55,6 +55,19 @@ object DailyReportPreferences {
     fun setLastEnd(context: Context, value: Long) = prefs(context).edit().putLong("last_end", value).apply()
 }
 
+/** Longest catch-up still presented as one day: a changed report time or a phone that was off overnight. */
+internal const val DAILY_REPORT_MAX_MS = 48 * 3_600_000L
+
+/**
+ * Continues from the previous report, but never across a time with reports turned off nor over
+ * weeks without a run. Then it covers one day, or less when reports were enabled during it.
+ */
+internal fun dailyReportStart(end: Long, previousBoundary: Long, previousEnd: Long, enabledAt: Long): Long {
+    val enabled = enabledAt.takeIf { it < end } ?: 0L
+    val continues = previousEnd > 0L && previousEnd >= enabled && end - previousEnd <= DAILY_REPORT_MAX_MS
+    return if (continues) previousEnd else maxOf(previousBoundary, enabled, previousEnd)
+}
+
 object DailyReportScheduler {
     private const val ACTION = "io.github.strongsand.lshell.CREATE_DAILY_REPORT"
     private const val REQUEST = 7312
@@ -145,17 +158,22 @@ class DailyReportWorker(context: Context, params: WorkerParameters) : CoroutineW
         val previousEnd = DailyReportPreferences.lastEnd(applicationContext)
         if (end <= 0L || end <= previousEnd) return Result.success()
         return try {
-            val start = previousEnd.takeIf { it > 0L }
-                ?: maxOf(DailyReportScheduler.previousBoundary(end), DailyReportPreferences.enabledAt(applicationContext))
-            val report = DailyReportGenerator.generate(applicationContext, start, end)
+            val start = dailyReportStart(end, DailyReportScheduler.previousBoundary(end), previousEnd,
+                DailyReportPreferences.enabledAt(applicationContext))
+            val (home, scopes) = HistoryStore(applicationContext).use { history ->
+                val home = AntennaProfiles.home(applicationContext, history)
+                // One report per antenna heard in the period. Without any, the usual one says so.
+                home to history.scopes().filter { history.hasRows(start, end, it) }.ifEmpty { listOf(home) }
+            }
             val store = DailyReportStore(applicationContext)
-            store.save(report)
+            val reports = scopes.map { DailyReportGenerator.generate(applicationContext, start, end, it) }
+            reports.forEach(store::save)
             DailyReportPreferences.setLastEnd(applicationContext, end)
             store.prune(DailyReportPreferences.keepHistory(applicationContext),
                 DailyReportPreferences.retention(applicationContext).days)
-            refreshReportWidget(applicationContext)
             if (DailyReportPreferences.notify(applicationContext))
-                DailyReportNotifier.show(applicationContext, report)
+                DailyReportNotifier.show(applicationContext,
+                    reports.firstOrNull { home.includes(it.dishId) } ?: reports.maxBy { it.monitoredMs })
             Result.success()
         } catch (cancelled: CancellationException) {
             throw cancelled
@@ -186,6 +204,7 @@ object DailyReportNotifier {
         val open = Intent(context, MainActivity::class.java).apply {
             putExtra("open_tab", "REPORTS")
             putExtra("report_end", report.end)
+            putExtra("report_dish", report.dishId)
             flags = Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         val pending = PendingIntent.getActivity(context, (report.end / 1_000L).toInt(), open,

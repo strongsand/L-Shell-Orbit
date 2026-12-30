@@ -1,8 +1,5 @@
 package io.github.strongsand.lshell
 
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.spring
-import androidx.compose.animation.core.snap
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
@@ -16,6 +13,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.heading
@@ -49,6 +47,13 @@ internal enum class OutageRange(val label: Int) {
         }
     }
 }
+
+/** Same minimum the connection health report requires before comparing periods. */
+internal const val OUTAGE_MIN_COVERAGE_PERCENT = 40
+
+/** Without enough monitored time, an empty list is not evidence of a period without outages. */
+internal fun outageCoverageSufficient(monitoredMs: Long, start: Long, end: Long): Boolean =
+    end > start && monitoredMs.toDouble() * 100 / (end - start) >= OUTAGE_MIN_COVERAGE_PERCENT
 
 private val outageRangeSaver = Saver<OutageRange, String>(
     save = { it.name }, restore = OutageRange::fromSavedValue
@@ -94,77 +99,104 @@ fun DiagnosticsHomeScreen(modifier: Modifier = Modifier, onOpen: (DiagnosticDest
     }
 }
 
+private data class InstallationRow(val label: String, val value: String, val okay: Boolean?)
+
 @Composable
-fun InstallationHealthScreen(snapshot: DishySnapshot, modifier: Modifier = Modifier, onBack: () -> Unit) {
-    val alerts = snapshot.alerts.getActiveAlertsList()
+fun InstallationHealthScreen(snapshot: DishySnapshot, modifier: Modifier = Modifier) {
+    val reading = installationReading(snapshot)
+    val live = reading == InstallationReading.LIVE
+    val alerts = snapshot.alerts
     val obstruction = snapshot.obstruction.obstructionPercentage
     val ethernet = snapshot.deviceInfo.ethSpeedMbps
-    val hasOrientation = snapshot.deviceInfo.boresightAzimuthDeg != 0f ||
-        snapshot.deviceInfo.boresightElevationDeg != 0f
-    val problem = snapshot.alerts.hasCriticalAlerts || snapshot.state == DishState.THERMAL_SHUTDOWN ||
-        snapshot.state == DishState.NO_PINGS || snapshot.state == DishState.NO_DOWNLINK
-    val caution = !snapshot.isOnline || alerts.isNotEmpty() || obstruction >= 1f ||
-        snapshot.latency.isSnrAboveNoiseFloor == false || (ethernet != null && ethernet < 1000)
-    val tone = when { problem -> HealthTone.DANGER; caution -> HealthTone.CAUTION; else -> HealthTone.GOOD }
+    val hasOrientation = reading != InstallationReading.NONE && (snapshot.deviceInfo.boresightAzimuthDeg != 0f ||
+        snapshot.deviceInfo.boresightElevationDeg != 0f)
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+    val azimuth = if (hasOrientation) antennaAngleLabel(snapshot.deviceInfo.boresightAzimuthDeg, locale) else null
+    val elevation = if (hasOrientation) antennaAngleLabel(snapshot.deviceInfo.boresightElevationDeg, locale) else null
+    val tone = installationTone(snapshot)
+    val unavailable = stringResource(R.string.editorial_no_reading)
     val title = when (tone) {
         HealthTone.GOOD -> stringResource(R.string.ui_excellent)
         HealthTone.CAUTION -> stringResource(R.string.rich_attention)
         HealthTone.DANGER -> stringResource(R.string.ui_problem_detected)
-        HealthTone.UNKNOWN -> stringResource(R.string.editorial_no_reading)
+        HealthTone.UNKNOWN -> unavailable
+    }
+    // Same priority as before; the chosen alert is not repeated in the list below.
+    val headlineAlert = if (!live) null else when {
+        alerts.hasCriticalAlerts -> alerts.getActiveAlertsList().firstOrNull()
+        obstruction >= 1f || (ethernet != null && ethernet < 1000) ||
+            snapshot.latency.isSnrAboveNoiseFloor == false -> null
+        else -> alerts.getActiveAlertsList().firstOrNull()
     }
     val explanation = when {
-        !snapshot.isOnline -> stringResource(R.string.ui_the_dish_is_not_responding_right_now)
-        snapshot.alerts.hasCriticalAlerts -> alerts.firstOrNull()?.let { telemetryLabel(it) } ?: dishStateLabel(snapshot.state)
+        reading == InstallationReading.CACHED -> stringResource(R.string.health_check_cached)
+        !live -> stringResource(if (snapshot.state == DishState.UNKNOWN) R.string.ui_waiting_for_the_dish
+            else R.string.ui_the_dish_is_not_responding_right_now)
+        headlineAlert != null -> telemetryLabel(headlineAlert)
+        tone == HealthTone.DANGER -> dishStateLabel(snapshot.state)
         obstruction >= 1f -> stringResource(R.string.ui_health_obstruction, oneDecimal(obstruction))
         ethernet != null && ethernet < 1000 -> stringResource(R.string.ui_health_ethernet, ethernet)
         snapshot.latency.isSnrAboveNoiseFloor == false -> stringResource(R.string.ui_signal_below_the_expected_noise_floor)
-        alerts.isNotEmpty() -> telemetryLabel(alerts.first())
         else -> stringResource(R.string.ui_no_relevant_condition_detected)
     }
+    val noAlert = stringResource(R.string.ui_no_alert)
+    @Composable fun row(label: Int, value: String, okay: Boolean?) = InstallationRow(stringResource(label),
+        if (reading == InstallationReading.NONE) unavailable else value, installationCheck(reading, okay))
+    val rows = listOf(
+        row(R.string.report_fov, snapshot.obstruction.formattedPercentage,
+            obstruction < 1f && !snapshot.obstruction.currentlyObstructed),
+        row(R.string.ui_mast, if (alerts.mastNotNearVertical) stringResource(R.string.ui_not_vertical) else noAlert,
+            !alerts.mastNotNearVertical),
+        row(R.string.editorial_signal, signalLabel(snapshot.latency.isSnrAboveNoiseFloor),
+            snapshot.latency.isSnrAboveNoiseFloor),
+        row(R.string.rich_temperature, if (alerts.thermalThrottle || alerts.thermalShutdown)
+            stringResource(R.string.ui_thermal_throttling) else noAlert, !alerts.thermalThrottle && !alerts.thermalShutdown),
+        row(R.string.function_energy, if (alerts.powerSupplyThermalThrottle)
+            stringResource(R.string.ui_power_supply_throttling) else noAlert, !alerts.powerSupplyThermalThrottle),
+        row(R.string.domain_router_ethernet, ethernet?.let { "$it Mbps" } ?: stringResource(R.string.ui_not_provided),
+            ethernet?.let { it >= 1000 })
+    )
+    val (attention, others) = rows.partition { it.okay == false }
+    val extraAlerts = installationExtraAlerts(alerts, headlineAlert)
     LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { DiagnosticHeader(androidx.compose.ui.res.stringResource(R.string.function_health), onBack) }
         item {
             val colors = healthColors(tone)
             Surface(Modifier.fillMaxWidth(), shape = DashDesign.hero, color = amoledCardColor(colors.container),
                 contentColor = amoledCardContent(colors.foreground)) {
                 Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(if (tone == HealthTone.GOOD) OrbitSymbols.Verified else OrbitSymbols.HealthAndSafety,
-                        null, Modifier.size(42.dp))
+                    Icon(when (tone) {
+                        HealthTone.GOOD -> OrbitSymbols.Verified
+                        HealthTone.UNKNOWN -> OrbitSymbols.Info
+                        else -> OrbitSymbols.HealthAndSafety
+                    }, null, Modifier.size(42.dp))
                     Text(title, style = MaterialTheme.typography.headlineLarge)
-                    Text(explanation, style = MaterialTheme.typography.titleMedium)
+                    if (reading == InstallationReading.CACHED) Text(stringResource(R.string.last_reading_at,
+                        automationTimeLabel(snapshot.timestamp, System.currentTimeMillis())),
+                        style = MaterialTheme.typography.titleMedium)
+                    Text(explanation, style = if (reading == InstallationReading.CACHED)
+                        MaterialTheme.typography.bodyMedium else MaterialTheme.typography.titleMedium)
                 }
             }
         }
-        item {
-            DiagnosticCard(stringResource(R.string.ui_physical_installation)) {
-                DiagnosticStateRow(stringResource(R.string.report_fov), snapshot.obstruction.formattedPercentage,
-                    obstruction < 1f && !snapshot.obstruction.currentlyObstructed)
-                DiagnosticStateRow(stringResource(R.string.ui_mast), if (snapshot.alerts.mastNotNearVertical) stringResource(R.string.ui_not_vertical) else stringResource(R.string.ui_no_alert),
-                    !snapshot.alerts.mastNotNearVertical)
-                InfoRow(stringResource(R.string.ui_azimuth), if (hasOrientation) "${oneDecimal(snapshot.deviceInfo.boresightAzimuthDeg)}°" else stringResource(R.string.beacon_unknown), missing = !hasOrientation)
-                InfoRow(stringResource(R.string.ui_elevation), if (hasOrientation) "${oneDecimal(snapshot.deviceInfo.boresightElevationDeg)}°" else stringResource(R.string.ui_not_provided), missing = !hasOrientation)
+        if (attention.isNotEmpty() || extraAlerts.isNotEmpty()) item("attention") {
+            DiagnosticCard(stringResource(R.string.health_check_attention)) {
+                attention.forEach { DiagnosticStateRow(it.label, it.value, it.okay) }
+                extraAlerts.forEach { Text("• ${telemetryLabel(it)}", style = MaterialTheme.typography.bodyMedium) }
             }
         }
-        item {
-            DiagnosticCard(stringResource(R.string.ui_operation)) {
-                DiagnosticStateRow(stringResource(R.string.editorial_signal), signalLabel(snapshot.latency.isSnrAboveNoiseFloor),
-                    snapshot.latency.isSnrAboveNoiseFloor)
-                DiagnosticStateRow(stringResource(R.string.rich_temperature), if (snapshot.alerts.thermalThrottle || snapshot.alerts.thermalShutdown)
-                    stringResource(R.string.ui_thermal_throttling) else stringResource(R.string.ui_no_alert), !snapshot.alerts.thermalThrottle && !snapshot.alerts.thermalShutdown)
-                DiagnosticStateRow(androidx.compose.ui.res.stringResource(R.string.function_energy), if (snapshot.alerts.powerSupplyThermalThrottle) stringResource(R.string.ui_power_supply_throttling) else stringResource(R.string.ui_no_alert),
-                    !snapshot.alerts.powerSupplyThermalThrottle)
-                DiagnosticStateRow(stringResource(R.string.domain_router_ethernet), ethernet?.let { "$it Mbps" } ?: stringResource(R.string.ui_not_provided), ethernet?.let { it >= 1000 })
+        if (others.isNotEmpty()) item("checks") {
+            DiagnosticCard(stringResource(R.string.health_check_items)) {
+                others.forEach { DiagnosticStateRow(it.label, it.value, it.okay) }
             }
         }
-        item {
-            DiagnosticCard(androidx.compose.ui.res.stringResource(if (LocalExperience.current.technical) R.string.editorial_term else R.string.function_dish)) {
+        item("technical") {
+            ReportDisclosure(stringResource(R.string.beacon_details_title), "installation-technical") {
                 InfoRow(stringResource(R.string.ui_state), dishStateLabel(snapshot.state))
-                InfoRow(stringResource(R.string.ui_hardware), snapshot.deviceInfo.hardwareVersion)
-                InfoRow(stringResource(R.string.ui_software), snapshot.deviceInfo.softwareVersion)
-                if (alerts.isNotEmpty()) {
-                    HorizontalDivider(Modifier.padding(vertical = 8.dp))
-                    alerts.forEach { Text("• ${telemetryLabel(it)}", color = MaterialTheme.colorScheme.error) }
+                listOf(R.string.ui_hardware to snapshot.deviceInfo.hardwareVersion.ifBlank { null },
+                    R.string.ui_software to snapshot.deviceInfo.softwareVersion.ifBlank { null },
+                    R.string.ui_azimuth to azimuth, R.string.ui_elevation to elevation).forEach { (label, value) ->
+                    InfoRow(stringResource(label), value ?: unavailable, missing = value == null)
                 }
             }
         }
@@ -173,31 +205,47 @@ fun InstallationHealthScreen(snapshot: DishySnapshot, modifier: Modifier = Modif
 }
 
 @Composable
-fun EnergyScreen(samples: List<TelemetrySample>, modifier: Modifier = Modifier,
-    livePower: LivePowerReading? = null, snapshot: io.github.strongsand.lshell.core.model.DishySnapshot? = null,
-    onBack: () -> Unit) {
+fun EnergyScreen(allSamples: List<TelemetrySample>, modifier: Modifier = Modifier,
+    connectedPower: LivePowerReading? = null, connectedSnapshot: io.github.strongsand.lshell.core.model.DishySnapshot? = null) {
     val context = LocalContext.current
-    var readings by remember { mutableStateOf<List<HistoryEntry>>(emptyList()) }
-    var yesterdayReadings by remember { mutableStateOf<List<HistoryEntry>>(emptyList()) }
-    var powerLoading by remember { mutableStateOf(true) }
+    val antennas by AntennaProfiles.state.collectAsState()
+    val scope = antennas.viewed
+    // Live readings come from the connected antenna. Viewing another one shows only what it recorded.
+    val snapshot = connectedSnapshot?.takeIf { scope.includes(it.dishId) }
+    val livePower = connectedPower.takeIf { snapshot != null }
+    val samples = remember(allSamples, scope) { allSamples.filter { scope.includes(it.dishId) } }
+    var readings by remember(scope) { mutableStateOf<List<HistoryEntry>>(emptyList()) }
+    var yesterdayReadings by remember(scope) { mutableStateOf<List<HistoryEntry>>(emptyList()) }
+    var dishConsumption by remember(scope) { mutableStateOf<DishTelemetryReport?>(null) }
+    var batteryEvents by remember(scope) { mutableStateOf<List<HistoryEntry>>(emptyList()) }
+    var powerLoading by remember(scope) { mutableStateOf(true) }
     var powerFailed by remember { mutableStateOf(false) }
     var powerRetry by remember { mutableIntStateOf(0) }
+    // Yesterday counts: just after midnight the last hours are there while today is still empty.
+    var recentPower by remember(scope) { mutableStateOf(false) }
     val todayStart = dayStart(System.currentTimeMillis())
-    val latestPowerMinute = samples.lastOrNull {
-        it.powerWatts?.let { watts -> watts.isFinite() && watts > 0f } == true
-    }?.timestamp?.div(60_000L)
-    LaunchedEffect(todayStart, latestPowerMinute, powerRetry) {
+    val latestPowerMinute = snapshot?.timestamp?.div(60_000L)
+        ?: samples.lastOrNull()?.timestamp?.div(60_000L)
+    LaunchedEffect(todayStart, latestPowerMinute, powerRetry, scope) {
         powerLoading = true; powerFailed = false
         try {
             val now = System.currentTimeMillis()
             val yesterdayStart = todayStart - 86_400_000L
             val comparableYesterdayEnd = yesterdayStart + (now - todayStart)
             val all = withContext(Dispatchers.IO) {
-                HistoryStore(context).use { it.between(yesterdayStart, now + 1_000L) }
-                    .filter { it.powerWatts?.let { watts -> watts.isFinite() && watts > 0f } == true }
+                HistoryStore(context).use { it.poweredBetween(yesterdayStart, now + 1_000L, scope) }
             }
-            readings = all.filter { it.timestamp >= todayStart }
-            yesterdayReadings = all.filter { it.timestamp in yesterdayStart until comparableYesterdayEnd }
+            batteryEvents = if (snapshot?.livePowerSource() == null) emptyList() else withContext(Dispatchers.IO) {
+                HistoryStore(context).use { it.eventsBetween(now - 86_400_000L, now + 1_000L, scope) }
+                    .filter { HistoryEventCodec.isBatteryThermal(it.label) }
+            }
+            val input = all.filter { it.powerWatts?.let { watts -> watts.isFinite() && watts > 0f } == true }
+            recentPower = input.isNotEmpty()
+            readings = input.filter { it.timestamp >= todayStart }
+            yesterdayReadings = input.filter { it.timestamp in yesterdayStart until comparableYesterdayEnd }
+            dishConsumption = withContext(Dispatchers.Default) {
+                dishTelemetryReport(all.filter { it.consumptionWatts != null && it.timestamp >= todayStart }, todayStart, now + 1_000L)
+            }
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { powerFailed = true }
         finally { powerLoading = false }
@@ -211,17 +259,24 @@ fun EnergyScreen(samples: List<TelemetrySample>, modifier: Modifier = Modifier,
         (readings + livePower).filter { it.timestamp >= todayStart }
             .associateBy { it.timestamp / 1_000L }.values.sortedBy { it.timestamp }
     }
+    // Outside the lazy item, so scrolling away and back does not read the window again.
+    val energyWindow = rememberEnergyWindow(samples, snapshot?.timestamp, scope)
+    val sources: androidx.compose.foundation.lazy.LazyListScope.() -> Unit = {
+        dishConsumption?.let { item("dish-internal-consumption") { DishConsumptionReport(it) } }
+        snapshot?.let { item("power-sources") { Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            DishPowerCard(it, batteryEvents)
+            DishPowerSaveCard(it)
+            PoeVoltageCard(it)
+        } } }
+    }
     LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(14.dp)) {
-        item { Column {
-            DiagnosticHeader(stringResource(R.string.function_energy), onBack)
-            snapshot?.let { PoeVoltageCard(it) }
-        } }
         item("power-refresh") {
             Box(Modifier.fillMaxWidth().height(4.dp)) {
                 if (powerLoading && currentReadings.isNotEmpty()) LinearProgressIndicator(Modifier.fillMaxSize())
             }
         }
+        antennaSelector(antennas)
         if (powerFailed) item("power-error") {
             Column {
                 Text(stringResource(R.string.metric_detail_load_error), color = MaterialTheme.colorScheme.error)
@@ -230,12 +285,15 @@ fun EnergyScreen(samples: List<TelemetrySample>, modifier: Modifier = Modifier,
                 }
             }
         }
-        if (currentReadings.isEmpty() && powerLoading) item("power-loading") {
+        // Without input-power readings, whatever the dish does report comes before the empty state.
+        val hasPower = currentReadings.isNotEmpty() || recentPower
+        if (!hasPower) sources()
+        if (!hasPower && powerLoading) item("power-loading") {
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(stringResource(R.string.ux_power_loading), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 LinearProgressIndicator(Modifier.fillMaxWidth())
             }
-        } else if (currentReadings.isEmpty() && !powerFailed) item {
+        } else if (!hasPower && !powerFailed) item {
             Surface(Modifier.fillMaxWidth(), shape = DashDesign.hero,
                 color = MaterialTheme.colorScheme.surfaceContainerLow) {
                 Column(Modifier.padding(22.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -246,15 +304,12 @@ fun EnergyScreen(samples: List<TelemetrySample>, modifier: Modifier = Modifier,
                         color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-        } else if (currentReadings.isNotEmpty()) item {
+        } else if (currentReadings.isNotEmpty()) item("energy-today") {
             val summary = remember(currentReadings) { calculateEnergy(currentReadings) }
             val latest = currentReadings.last()
             val currentPower = recentAntennaPower(livePower, System.currentTimeMillis())
             val yesterday = remember(yesterdayReadings) {
                 yesterdayReadings.takeIf { it.size >= 2 }?.let(::calculateEnergy)
-            }
-            val powerPlot = remember(currentReadings) {
-                MetricHistorySeriesBuilder.build(currentReadings, HistoricalMetric.POWER, todayStart, latest.timestamp + 1)
             }
             Column(verticalArrangement = Arrangement.spacedBy(16.dp)) {
                 Surface(Modifier.fillMaxWidth(), shape = DashDesign.hero,
@@ -287,19 +342,16 @@ fun EnergyScreen(samples: List<TelemetrySample>, modifier: Modifier = Modifier,
                         }
                     }
                 }
-                ReportSummaryGrid(listOf(
-                    { EnergyTile(OrbitSymbols.ElectricBolt, stringResource(R.string.editorial_current_power),
-                        currentPower?.let { "${oneDecimal(it)} W" } ?: "— W",
-                        stringResource(R.string.editorial_latest_sample) + " · " + clock(latest.timestamp), prominent = true) },
-                    { EnergyTile(OrbitSymbols.Timeline, stringResource(R.string.editorial_mean_power), "${oneDecimal(summary.average)} W") },
-                    { EnergyTile(OrbitSymbols.TrendingDown, stringResource(R.string.report_minimum), "${oneDecimal(summary.minimum)} W") },
-                    { EnergyTile(OrbitSymbols.TrendingUp, stringResource(R.string.report_maximum), "${oneDecimal(summary.maximum)} W",
-                        stringResource(R.string.polish_peak_time, clock(summary.peakAt))) }
-                ), minimumWidthDp = 300f)
-                MetricDetailChart(powerPlot, stringResource(R.string.polish_power_chart), "W")
                 Text(stringResource(R.string.polish_energy_note), Modifier.padding(horizontal = 6.dp),
                     style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                EnergyTile(OrbitSymbols.ElectricBolt, stringResource(R.string.editorial_current_power),
+                    currentPower?.let { "${oneDecimal(it)} W" } ?: "— W",
+                    stringResource(R.string.editorial_latest_sample) + " · " + clock(latest.timestamp), prominent = true)
             }
+        }
+        if (hasPower) {
+            item("energy-window") { EnergyWindowSection(energyWindow) }
+            sources()
         }
         item { Spacer(Modifier.height(20.dp)) }
     }
@@ -323,22 +375,24 @@ private fun EnergyTile(icon: ImageVector, label: String, value: String, note: St
 }
 
 @Composable
-fun SmartTimelineScreen(modifier: Modifier = Modifier, onBack: () -> Unit) {
-    HistoryScreen(modifier, onBack = onBack)
+fun SmartTimelineScreen(modifier: Modifier = Modifier) {
+    HistoryScreen(modifier)
 }
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun OutagesScreen(modifier: Modifier = Modifier, onBack: () -> Unit) {
+fun OutagesScreen(modifier: Modifier = Modifier) {
     val context = LocalContext.current
+    val antennas by AntennaProfiles.state.collectAsState()
+    val scope = antennas.viewed
     var period by rememberSaveable(stateSaver = outageRangeSaver) { mutableStateOf(OutageRange.TODAY) }
     var outages by remember { mutableStateOf<List<OutageContext>>(emptyList()) }
     var report by remember { mutableStateOf<DailyReport?>(null) }
     var retry by remember { mutableIntStateOf(0) }
-    val request = period to retry
+    val request = Triple(period, retry, scope)
     var load by remember { mutableStateOf(UiLoadStatus(request)) }
     val phase = load.phaseFor(request)
-    LaunchedEffect(period, retry) {
+    LaunchedEffect(period, retry, scope) {
         load = UiLoadStatus(request)
         try {
             val now = System.currentTimeMillis()
@@ -348,10 +402,10 @@ fun OutagesScreen(modifier: Modifier = Modifier, onBack: () -> Unit) {
                 OutageRange.MONTH -> now - 30L * 86_400_000L to now
                 else -> dayStart(now) to now
             }
-            val rows = withContext(Dispatchers.IO) { HistoryStore(context).use { it.between(start, end) } }
+            val rows = withContext(Dispatchers.IO) { HistoryStore(context).use { it.between(start, end, scope) } }
             val (generated, contexts) = withContext(Dispatchers.Default) {
                 ensureActive()
-                val generated = DailyReportGenerator.generate(rows, start, end)
+                val generated = DailyReportGenerator.generate(rows, start, end, now)
                 ensureActive()
                 val lookup = OutageHistoryLookup(rows) { ensureActive() }
                 generated to generated.interruptions.map { outage ->
@@ -365,13 +419,14 @@ fun OutagesScreen(modifier: Modifier = Modifier, onBack: () -> Unit) {
         } catch (e: CancellationException) { throw e }
         catch (_: Exception) { load = UiLoadStatus(request).failed() }
     }
+    val covered = report?.let { outageCoverageSufficient(it.monitoredMs, it.start, it.end) } == true
     LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp),
         verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        antennaSelector(antennas)
         item {
-            DiagnosticHeader(androidx.compose.ui.res.stringResource(R.string.function_outages), onBack)
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 OutageRange.entries.forEach { option ->
-                    FilterChip(period == option,
+                    OrbitFilterChip(period == option,
                         onClick = if (period == option) ({}) else hapticClick { period = option },
                         modifier = Modifier.heightIn(min = 48.dp),
                         label = { Text(stringResource(option.label)) })
@@ -393,24 +448,31 @@ fun OutagesScreen(modifier: Modifier = Modifier, onBack: () -> Unit) {
                             TextButton(onClick = hapticClick { retry++ }) { Text(stringResource(R.string.health_retry)) }
                         }
                         UiLoadPhase.LOADED, UiLoadPhase.EMPTY -> Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                            Text(pluralStringResource(R.plurals.ui_outages, outages.size, outages.size),
-                                style = MaterialTheme.typography.headlineMedium)
-                            InfoRow(stringResource(R.string.ui_offline_time), duration(report?.offlineMs ?: 0L))
-                            InfoRow(stringResource(R.string.ui_longest_outage), duration(outages.maxOfOrNull { it.outage.durationMs } ?: 0L))
-                            report?.availabilityPercent?.let { InfoRow(stringResource(R.string.ui_observed_availability), "${twoDecimals(it)}%") }
+                            if (phase == UiLoadPhase.EMPTY && !covered) Text(stringResource(R.string.outages_low_coverage),
+                                style = MaterialTheme.typography.titleLarge)
+                            else {
+                                Text(pluralStringResource(R.plurals.ui_outages, outages.size, outages.size),
+                                    style = MaterialTheme.typography.headlineMedium)
+                                InfoRow(stringResource(R.string.ui_offline_time), duration(report?.offlineMs ?: 0L))
+                                InfoRow(stringResource(R.string.ui_longest_outage), duration(outages.maxOfOrNull { it.outage.durationMs } ?: 0L))
+                            }
+                            report?.let { InfoRow(stringResource(R.string.outages_monitored_time), duration(it.monitoredMs)) }
+                            if (covered || phase == UiLoadPhase.LOADED) report?.availabilityPercent?.let { InfoRow(stringResource(R.string.ui_observed_availability), "${twoDecimals(it)}%") }
                         }
                     }
                 }
             }
         }
-        if (phase == UiLoadPhase.EMPTY) item("empty") { DiagnosticEmpty(stringResource(R.string.ui_no_outages_recorded_in_this_period)) }
-        else if (phase == UiLoadPhase.LOADED) items(outages, key = { it.outage.start }) { OutageCard(it) }
+        if (phase == UiLoadPhase.EMPTY) { if (covered) item("empty") { DiagnosticEmpty(stringResource(R.string.ui_no_outages_recorded_in_this_period)) } }
+        else if (phase == UiLoadPhase.LOADED) items(outages, key = { it.outage.start }) {
+            OutageCard(it, includeDate = period == OutageRange.WEEK || period == OutageRange.MONTH)
+        }
         item { Spacer(Modifier.height(20.dp)) }
     }
 }
 
 @Composable
-private fun OutageCard(context: OutageContext) {
+private fun OutageCard(context: OutageContext, includeDate: Boolean) {
     var expanded by rememberSaveable(context.outage.start) { mutableStateOf(false) }
     val interaction = remember { MutableInteractionSource() }
     val likely = context.during?.dishState?.let { stateName ->
@@ -418,19 +480,21 @@ private fun OutageCard(context: OutageContext) {
     }?.takeIf { it != DishState.CONNECTED && it != DishState.UNKNOWN }
         ?.let { dishStateLabel(it) } ?: androidx.compose.ui.res.stringResource(R.string.editorial_cause_unknown)
     Surface(onClick = hapticClick { expanded = !expanded }, interactionSource = interaction,
-        modifier = Modifier.fillMaxWidth().pressMotion(interaction, .98f).animateContentSize(if (LocalOrbitMotion.current) spring(dampingRatio = .82f, stiffness = 380f) else snap()),
+        modifier = Modifier.fillMaxWidth().pressMotion(interaction, .98f),
         shape = DashDesign.section, color = MaterialTheme.colorScheme.surfaceContainerLow) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                 ExpressiveIcon(OrbitSymbols.CloudOff, MaterialTheme.colorScheme.errorContainer,
                     MaterialTheme.colorScheme.onErrorContainer)
                 Column(Modifier.weight(1f)) {
-                    Text(stringResource(R.string.ui_outage_time, clock(context.outage.start)), style = MaterialTheme.typography.titleMedium)
+                    Text(stringResource(R.string.ui_outage_time, if (includeDate)
+                        DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(Date(context.outage.start))
+                        else clock(context.outage.start)), style = MaterialTheme.typography.titleMedium)
                     Text(duration(context.outage.durationMs), color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
-                Icon(if (expanded) OrbitSymbols.ExpandLess else OrbitSymbols.ExpandMore, null)
+                OrbitChevron(expanded)
             }
-            if (expanded) {
+            OrbitDisclosureBody(expanded, 8.dp) {
                 InfoRow(stringResource(R.string.ui_before), context.before?.let { stringResource(R.string.ui_latency_loss, oneDecimal(it.latencyMs), oneDecimal(it.dropPercent)) } ?: stringResource(R.string.editorial_no_reading),
                     missing = context.before == null)
                 InfoRow(androidx.compose.ui.res.stringResource(R.string.editorial_during), storedDishStateLabel(context.during?.dishState),
@@ -442,14 +506,6 @@ private fun OutageCard(context: OutageContext) {
                 InfoRow(androidx.compose.ui.res.stringResource(R.string.editorial_observed_state), telemetryLabel(likely))
             }
         }
-    }
-}
-
-@Composable
-private fun DiagnosticHeader(title: String, onBack: () -> Unit) {
-    Row(Modifier.fillMaxWidth().padding(top = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onClick = hapticClick(action = onBack)) { Icon(OrbitSymbols.ArrowBack, stringResource(R.string.antenna_back)) }
-        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.headlineLarge)
     }
 }
 
@@ -483,8 +539,7 @@ private fun DiagnosticEmpty(text: String) {
     }
 }
 
-private data class EnergySummary(val kwh: Float, val monitoredMs: Long, val average: Float,
-                                 val minimum: Float, val maximum: Float, val peakAt: Long)
+private data class EnergySummary(val kwh: Float, val monitoredMs: Long)
 
 private fun calculateEnergy(entries: List<HistoryEntry>): EnergySummary {
     val sorted = entries.filter {
@@ -499,18 +554,16 @@ private fun calculateEnergy(entries: List<HistoryEntry>): EnergySummary {
             monitored += gap
         }
     }
-    val peak = sorted.maxByOrNull { it.powerWatts!! }
-    val values = sorted.map { it.powerWatts!! }
-    return EnergySummary((wh / 1_000.0).toFloat(), monitored,
-        values.average().toFloat(), values.min(), values.max(), peak?.timestamp ?: 0L)
+    return EnergySummary((wh / 1_000.0).toFloat(), monitored)
 }
 
 internal fun timelineIcon(title: String) = when (HistoryEventCodec.parse(title).type) {
     CanonicalHistoryEventType.CONNECTION_LOST, CanonicalHistoryEventType.CONNECTION_RESTORED,
+    CanonicalHistoryEventType.LINK_LOST, CanonicalHistoryEventType.LINK_RESTORED,
     CanonicalHistoryEventType.STATE, CanonicalHistoryEventType.STATE_TRANSITION -> OrbitSymbols.CloudOff
     CanonicalHistoryEventType.LATENCY_PEAK -> OrbitSymbols.Speed
     CanonicalHistoryEventType.PACKET_LOSS -> OrbitSymbols.NetworkCheck
-    CanonicalHistoryEventType.DEVICE_RESTART -> OrbitSymbols.RestartAlt
+    CanonicalHistoryEventType.DEVICE_RESTART, CanonicalHistoryEventType.POWER_OFF -> OrbitSymbols.RestartAlt
     CanonicalHistoryEventType.ETHERNET_CHANGED -> OrbitSymbols.SettingsEthernet
     else -> OrbitSymbols.Info
 }

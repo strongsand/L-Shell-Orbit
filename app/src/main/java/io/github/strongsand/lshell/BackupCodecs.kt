@@ -1,5 +1,6 @@
 package io.github.strongsand.lshell
 
+import io.github.strongsand.lshell.beaconprotocol.DishIdentity
 import org.json.JSONArray
 import org.json.JSONObject
 import java.time.ZoneId
@@ -9,11 +10,13 @@ internal fun JSONObject.backupRequireInteger(vararg keys: String) { keys.forEach
 } }
 
 internal object BackupRecordCodec {
-    val historyFields = listOf("time_ms", "kind", "label", "download", "upload", "latency", "drop_rate", "obstruction",
+    private val legacyHistoryFields = listOf("time_ms", "kind", "label", "download", "upload", "latency", "drop_rate", "obstruction",
         "source_counter", "source_boot", "uptime_seconds", "ethernet_mbps", "dish_state", "active_alerts",
         "power_watts", "signal", "source", "beacon_id", "beacon_sequence")
-    val historyIntegers = setOf("time_ms", "source_counter", "source_boot", "uptime_seconds", "ethernet_mbps", "beacon_sequence")
-    val historyTexts = setOf("kind", "label", "dish_state", "active_alerts", "source", "beacon_id")
+    val historyOptional: Set<String> = AdvancedHistoryColumns.definitions.keys + DishIdentity.KEY
+    val historyFields = legacyHistoryFields + historyOptional
+    val historyIntegers = setOf("time_ms", "source_counter", "source_boot", "uptime_seconds", "ethernet_mbps", "beacon_sequence", "battery_charging")
+    val historyTexts = setOf("kind", "label", "dish_state", "active_alerts", "source", "beacon_id", DishIdentity.KEY)
     fun wrap(category: BackupCategory, data: JSONObject): JSONObject = JSONObject().put("schemaVersion", 1)
         .put("key", identity(category, data)).put("data", data)
 
@@ -25,14 +28,36 @@ internal object BackupRecordCodec {
         BackupCategory.READINGS, BackupCategory.EVENTS -> when {
             d.optString("source") == "BEACON" -> "beacon:${d.getString("beacon_id")}:${d.getLong("beacon_sequence")}"
             d.optString("kind") == "terminal_history" && !d.isNull("source_boot") && !d.isNull("source_counter") ->
-                "terminal:${d.getLong("source_boot")}:${d.getLong("source_counter")}"
-            else -> "local:" + backupHash(backupCanonical(d).toByteArray(Charsets.UTF_8))
+                "terminal:${d.getLong("source_boot")}:${d.getLong("source_counter")}" + dish(d).keySuffix
+            else -> {
+                val absent = historyOptional.filter { d.has(it) && d.isNull(it) }
+                val logical = if (absent.isEmpty()) d else JSONObject(d.toString()).apply {
+                    absent.forEach { remove(it) }
+                }
+                "local:" + backupHash(backupCanonical(logical).toByteArray(Charsets.UTF_8))
+            }
         }
         BackupCategory.TESTS, BackupCategory.EXTREME, BackupCategory.TRAFFIC -> d.get("id").toString()
-        BackupCategory.DAILY -> "daily:${d.getLong("start")}:${d.getLong("end")}"
-        BackupCategory.WEEKLY, BackupCategory.MONTHLY -> "${d.getString("kind")}:${d.getLong("start")}:${d.getLong("end")}:${d.getString("zone")}"
+        BackupCategory.DAILY -> "daily:${d.getLong("start")}:${d.getLong("end")}" + dish(d, DAILY_DISH).keySuffix
+        BackupCategory.WEEKLY, BackupCategory.MONTHLY -> if (d.has(REPORT_KEY)) d.getString(REPORT_KEY) else reportKey(d) + dish(d).keySuffix
+        BackupCategory.ANTENNAS -> d.getString(DishIdentity.KEY)
         BackupCategory.DAYS -> d.getString("key")
         BackupCategory.SETTINGS -> error("Settings are not JSONL")
+    }
+
+    /** Present only when the stored key says more than the period and the dish. */
+    const val REPORT_KEY = "report_key"
+    const val DAILY_DISH = "dishId"
+    fun reportKey(d: JSONObject) = "${d.getString("kind")}:${d.getLong("start")}:${d.getLong("end")}:${d.getString("zone")}"
+    fun dish(d: JSONObject, field: String = DishIdentity.KEY): AntennaScope =
+        AntennaScope.of(if (d.isNull(field)) null else d.getString(field))
+
+    /** The same row as it was before its dish was known, or null when it never had one. */
+    fun withoutDish(d: JSONObject): JSONObject? = if (d.isNull(DishIdentity.KEY)) null
+        else JSONObject(d.toString()).apply { remove(DishIdentity.KEY) }
+
+    private fun requireDish(d: JSONObject, field: String = DishIdentity.KEY) {
+        if (!d.isNull(field)) require(d.get(field) is String && DishIdentity.normalize(d.getString(field)) == d.getString(field))
     }
 
     fun validate(category: BackupCategory, record: JSONObject) {
@@ -40,9 +65,11 @@ internal object BackupRecordCodec {
         if (record.getInt("schemaVersion") > 1) throw BackupException(BackupException.Reason.FUTURE_VERSION)
         require(record.getInt("schemaVersion") == 1)
         val d = record.getJSONObject("data")
+        requireDish(d, if (category == BackupCategory.DAILY) DAILY_DISH else DishIdentity.KEY)
         when (category) {
             BackupCategory.READINGS, BackupCategory.EVENTS -> {
-                require(d.keys().asSequence().toSet() == historyFields.toSet())
+                val fields = d.keys().asSequence().toSet()
+                require(fields.containsAll(legacyHistoryFields) && fields.all { it in historyFields })
                 historyFields.forEach { field -> if (!d.isNull(field)) {
                     val v = d.get(field)
                     when (field) {
@@ -51,6 +78,10 @@ internal object BackupRecordCodec {
                         else -> require(v is Number && v.toDouble().isFinite() && v.toDouble().toFloat().isFinite())
                     }
                 } }
+                if (!d.isNull("signal_quality")) require(d.getDouble("signal_quality") in 0.0..1.0)
+                if (!d.isNull("battery_percent")) require(d.getDouble("battery_percent") in 0.0..100.0)
+                if (!d.isNull("battery_charging")) require(d.getLong("battery_charging") in 0L..1L)
+                if (!d.isNull("consumption_watts")) require(d.getDouble("consumption_watts") >= 0.0)
                 require(d.getLong("time_ms") > 0 && d.getString("label").length <= 1000)
                 require(d.getString("source") in setOf("LOCAL_PHONE", "BEACON"))
                 require(d.getString("kind") in if (category == BackupCategory.EVENTS) setOf("event")
@@ -106,6 +137,16 @@ internal object BackupRecordCodec {
                     require(it.maximum >= it.minimum)
                 }
                 listOf("latencyChart", "lossChart", "obstructionChart", "trafficChart").forEach { require(d.getJSONArray(it).length() <= 48) }
+                if (d.has("dishTelemetry")) {
+                    val telemetry = d.getJSONObject("dishTelemetry")
+                    listOf("snr", "batteryCharge", "batteryTemperature", "batteryCharging", "consumption").forEach {
+                        require(telemetry.getJSONArray(it).length() <= REPORT_CHART_BUCKETS)
+                    }
+                    telemetry.backupRequireInteger("consumptionSeconds")
+                    require(telemetry.getLong("consumptionSeconds") in 0L..(d.getLong("end") - d.getLong("start")) / 1000 + 1L)
+                    if (!telemetry.isNull("consumptionWh"))
+                        require(telemetry.getDouble("consumptionWh").let { it.isFinite() && it >= 0.0 })
+                }
             }
             BackupCategory.WEEKLY, BackupCategory.MONTHLY -> {
                 if (d.getInt("schema") > 1) throw BackupException(BackupException.Reason.FUTURE_VERSION)
@@ -113,20 +154,34 @@ internal object BackupRecordCodec {
                 require(r.closed && r.through == r.period.end && r.generatedAt > 0 && r.period.start > 0 && r.period.end > r.period.start)
                 require(r.period.kind == if (category == BackupCategory.WEEKLY) HealthPeriodKind.WEEK else HealthPeriodKind.MONTH)
                 ZoneId.of(r.period.zone); require(r.days.size <= 32)
+                requireDishKey(identity(category, d), reportKey(d), dish(d))
                 validateDistributions(d)
             }
             BackupCategory.DAYS -> {
-                require(d.getString("key").length <= 180)
+                require(d.getString("key").length <= 180 + DishIdentity.MAX_LENGTH + 40)
                 val day = ConnectionHealthJson.day(d.getJSONObject("day"))
                 require(day.start > 0 && day.end >= day.start && day.end - day.start <= 26 * 3_600_000L)
                 require(d.getLong("start") == day.start && d.getString("key").startsWith("${day.start}:"))
-                ZoneId.of(d.getString("key").substringAfter(':'))
+                val calendar = d.getString("key").substringBefore('|')
+                ZoneId.of(calendar.substringAfter(':'))
+                requireDishKey(d.getString("key"), calendar, dish(d))
                 validateDistributions(d)
+            }
+            BackupCategory.ANTENNAS -> {
+                require(d.keys().asSequence().toSet() == antennaFields && !d.isNull(DishIdentity.KEY))
+                d.backupRequireInteger("first_seen_ms", "last_seen_ms"); times(d, "first_seen_ms", "last_seen_ms")
+                listOf("display_name", "hardware_version", "generation_label").forEach { field ->
+                    if (!d.isNull(field)) require(d.get(field) is String && d.getString(field).length in 1..200)
+                }
             }
             BackupCategory.SETTINGS -> error("Settings are not records")
         }
         require(record.getString("key") == identity(category, d))
     }
+    val antennaFields = setOf(DishIdentity.KEY, "display_name", "hardware_version", "generation_label", "first_seen_ms", "last_seen_ms")
+    /** Without a dish the key is the period alone; with one it names that dish, and only that one. */
+    private fun requireDishKey(key: String, period: String, dish: AntennaScope) = require(
+        key.length <= 400 && (key == period + dish.keySuffix || dish.dishId != null && key.startsWith(period + dish.keySuffix + "|")))
     private fun times(d: JSONObject, a: String, b: String) {
         d.backupRequireInteger(a, b)
         require(d.getLong(a) > 0 && d.getLong(b) >= d.getLong(a))
@@ -174,7 +229,7 @@ internal object BackupSettingsCodec {
     private fun choices(g: String, n: String, vararg values: Any) = Rule(g, n) { v -> values.any { it.toString() == v.toString() && (it is Number) == (v is Number) } }
     val rules = listOf(
         choices("orbit_experience", "theme", "SYSTEM", "LIGHT", "DARK", "AMOLED"),
-        choices("orbit_experience", "amoled_colors", "ORIGINAL", "MONOCHROME"), bool("orbit_experience", "technical"),
+        choices("orbit_experience", "haptics", "OFF", "SUBTLE", "STANDARD", "EXPRESSIVE"), bool("orbit_experience", "technical"),
         bool("monitor_preferences", "silent_alerts"), integer("monitor_preferences", "interval_seconds", 1..300),
         choices("monitor_preferences", "ar_max_distance_km", 0, 500, 750, 1000, 1500, 2000),
         bool("daily_report_preferences", "enabled"), integer("daily_report_preferences", "hour", 0..23),

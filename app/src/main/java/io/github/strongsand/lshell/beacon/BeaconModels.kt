@@ -43,7 +43,25 @@ data class BeaconRuntimeStatus(
     val wifiRssi: Int? = null,
     val acknowledgedSequence: Long? = null,
     val lastImportedRecords: Int? = null,
-    val electrical: BeaconPowerPayload? = null
+    val electrical: BeaconPowerPayload? = null,
+    val operation: BeaconOperatingStatus? = null,
+    val dishTelemetry: BeaconDishTelemetry? = null,
+    val dishPower: BeaconDishPower? = null
+)
+
+/** Battery and USB-C relayed by an Android Beacon, with the age it had when received. */
+data class BeaconDishPower(
+    val source: io.github.strongsand.lshell.core.model.DishPowerSource,
+    val ageMillis: Long,
+    val receivedElapsedMillis: Long
+)
+
+data class BeaconDishTelemetry(
+    val signalQuality: io.github.strongsand.lshell.core.model.DishSignalQuality?,
+    val signalAgeMillis: Long?,
+    val consumptionWatts: Float?,
+    val consumptionAgeMillis: Long?,
+    val receivedElapsedMillis: Long
 )
 
 enum class BeaconSampleSource { LOCAL_PHONE, BEACON }
@@ -57,7 +75,8 @@ enum class BeaconErrorCode {
     BLUETOOTH_BOND_INCONSISTENT,
     CREDENTIAL_FAILED,
     SYNC_FAILED,
-    HISTORY_TIME_UNAVAILABLE
+    HISTORY_TIME_UNAVAILABLE,
+    SELF_BEACON_BLOCKED
 }
 
 enum class BeaconProvisioningEvent {
@@ -83,7 +102,9 @@ data class BeaconSample(
     val dishCounter: Long? = null,
     val dishState: String? = null,
     val activeAlerts: List<String> = emptyList(),
-    val source: BeaconSampleSource = BeaconSampleSource.BEACON
+    val source: BeaconSampleSource = BeaconSampleSource.BEACON,
+    /** Reported by the dish to the Beacon. Null from an ESP32 or an older Android Beacon. */
+    val dishId: String? = null
 )
 
 sealed interface BeaconState {

@@ -85,7 +85,7 @@ class DailyReportChartTest {
     @Test fun beaconRangeMarksOnlyOverlappingReportAsAffected() {
         val first = report(start = 0L, end = 1_000L)
         val second = report(start = 1_000L, end = 2_000L)
-        assertEquals(listOf(1_000L), affectedReportEnds(listOf(first, second), 500L, 900L))
+        assertEquals(listOf(1_000L), affectedReports(listOf(first, second), 500L, 900L).map { it.end })
         assertFalse(reportRangesOverlap(first.start, first.end, 1_000L, 1_100L))
     }
 

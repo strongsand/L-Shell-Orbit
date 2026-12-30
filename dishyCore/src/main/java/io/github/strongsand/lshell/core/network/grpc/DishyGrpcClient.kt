@@ -90,7 +90,12 @@ class DishyGrpcClient(
         /** One-second input-power samples reported by DishGetHistory.power_in, in watts. */
         val powerWatts: List<Float>,
         /** Optional SNR ring; kept separate from the status boolean. */
-        val signal: List<Float> = emptyList()
+        val signal: List<Float> = emptyList(),
+        /** Internal consumption, independent of the external-input power ring. */
+        val consumptionWatts: List<Float> = emptyList(),
+        val batteryEvents: List<io.github.strongsand.lshell.core.model.DishBatteryEvent> = emptyList(),
+        /** Request to response, from a monotonic clock. Bounds the age of the newest counter. */
+        val roundTripMs: Long = 0L
     )
 
     data class ObstructionMapReading(
@@ -104,6 +109,8 @@ class DishyGrpcClient(
         enum class ReferenceFrame { UNKNOWN, EARTH, USER_TERMINAL }
     }
 
+    // Parallel first requests must share one channel; a second one would never be closed.
+    @Synchronized
     private fun getOrCreateChannel(): ManagedChannel {
         channelRef.get()?.let { existing ->
             if (!existing.isShutdown && !existing.isTerminated) {
@@ -189,9 +196,11 @@ class DishyGrpcClient(
 
     suspend fun fetchHistory(): Result<HistoryReading> = withContext(Dispatchers.IO) {
         try {
+            val requestedAt = System.nanoTime()
             val response = DeviceGrpcKt.DeviceCoroutineStub(getOrCreateChannel())
                 .withDeadlineAfter(timeoutMs, TimeUnit.MILLISECONDS)
                 .handle(Request.newBuilder().setGetHistory(DishGetHistoryRequest.getDefaultInstance()).build())
+            val roundTripMs = (System.nanoTime() - requestedAt) / 1_000_000L
             check(response.hasDishGetHistory()) { "A antena não retornou o histórico." }
             val history = response.dishGetHistory
             Result.success(HistoryReading(
@@ -201,7 +210,10 @@ class DishyGrpcClient(
                 latencyMs = history.popPingLatencyMsList,
                 dropPercent = history.popPingDropRateList.map { it * 100f },
                 powerWatts = history.powerInList,
-                signal = history.snrList
+                signal = history.snrList,
+                consumptionWatts = history.powerConsumptionWList,
+                batteryEvents = DishyTelemetryMapper.batteryEvents(history, System.currentTimeMillis()),
+                roundTripMs = roundTripMs
             ))
         } catch (e: CancellationException) { throw e }
         catch (e: Exception) { Result.failure(e) }
@@ -243,6 +255,14 @@ class DishyGrpcClient(
         catch (e: Exception) { Result.failure(e) }
     }
 
+    /**
+     * The next request opens a new connection instead of waiting out gRPC's own retry delay, which
+     * grows to two minutes after repeated failures. Requests already running are not interrupted.
+     */
+    @Synchronized
+    fun reconnect() { channelRef.getAndSet(null)?.shutdown() }
+
+    @Synchronized
     override fun close() {
         // close() is also called from Compose disposal and Activity.onDestroy on the main
         // thread. Cancel in-flight calls immediately instead of blocking that thread.

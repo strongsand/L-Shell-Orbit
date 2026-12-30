@@ -17,15 +17,17 @@ internal object ConnectionHealthAnalyzer {
         val date = Instant.ofEpochMilli(start).atZone(zone).toLocalDate().toString()
         fun window(t: Long) = Instant.ofEpochMilli(t).atZone(zone).hour / 6
         val context = rows.filter { it.kind in setOf("reading", "terminal_history", "beacon_history") }
-            .groupBy { it.timestamp / 1_000 }.map { (second, group) ->
-                val ordered = group.sortedWith(compareByDescending<HistoryEntry> {
-                    when (it.kind) { "terminal_history" -> 2; "beacon_history" -> 1; else -> 0 }
-                }.thenByDescending { it.timestamp })
+            .groupBy { it.timestamp / 1_000 }.entries.sortedBy { it.key }.let { seconds -> seconds.mapIndexed { index, (second, group) ->
+                val following = seconds.getOrNull(index + 1)
+                val ordered = group.sortedWith(NativeHistoryContinuity.priority)
                 val state = ordered.firstOrNull { it.dishState == "CONNECTED" || it.dishState in offlineStates }
-                val power = ordered.firstOrNull { it.powerWatts?.let { w -> w.isFinite() && w > 0 } == true }
-                fun support(row: HistoryEntry?) = when (row?.kind) { "terminal_history" -> 1_000L; "beacon_history" -> 5_000L; else -> 2_000L }
-                ContextPoint(second * 1_000, state?.dishState, support(state), power?.powerWatts?.toDouble(), support(power))
-            }.sortedBy { it.time }
+                fun powered(row: HistoryEntry) = row.powerWatts?.let { w -> w.isFinite() && w > 0 } == true
+                val power = ordered.firstOrNull(::powered)
+                fun support(row: HistoryEntry?, valid: (HistoryEntry) -> Boolean) = if (row == null) 0L else
+                    NativeHistoryContinuity.support(row, second * 1_000, following?.key?.times(1_000), following?.value, valid)
+                ContextPoint(second * 1_000, state?.dishState, support(state) { false },
+                    power?.powerWatts?.toDouble(), support(power, ::powered))
+            } }
         val states = mutableListOf<TrafficSegment>(); val powers = mutableListOf<TrafficSegment>()
         context.forEachIndexed { i, p ->
             val a = max(start, p.time); val next = context.getOrNull(i + 1)?.time ?: end

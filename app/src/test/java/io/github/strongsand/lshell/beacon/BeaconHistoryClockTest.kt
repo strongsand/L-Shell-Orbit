@@ -52,8 +52,8 @@ class BeaconHistoryClockTest {
         val cursor = object : BeaconSyncCursor {
             override fun configuredBeacon() = device
             override fun pairedBeacon(): PairedBeacon? = null
-            override fun lastSyncedSequence() = 0L
-            override fun setLastSyncedSequence(sequence: Long) { actions += "cursor" }
+            override fun lastSyncedSequence(beaconId: String) = 0L
+            override fun setLastSyncedSequence(beaconId: String, sequence: Long) { actions += "cursor" }
         }
         val sink = object : BeaconHistorySink {
             override fun latestBeaconSequence(beaconId: String) = 0L

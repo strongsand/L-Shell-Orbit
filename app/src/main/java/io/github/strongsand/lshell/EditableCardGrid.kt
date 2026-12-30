@@ -37,6 +37,7 @@ internal val LocalCardEditing = compositionLocalOf { false }
 @Stable
 internal class CardEditorScroll(val scroll: ScrollableState) {
     var viewport by mutableStateOf(Rect.Zero)
+    var floatingGrid by mutableStateOf(false)
 }
 
 @Composable
@@ -63,27 +64,33 @@ private class CardDragState(val arrangement: CardArrangement, val haptics: DashH
     var release by mutableStateOf<CardRelease?>(null)
     private var before = emptyList<String>()
     private var lastTarget: String? = null
+    private var lastPreview: Offset? = null
 
     fun floatingRoot(): Offset = Offset((pointerRoot.x - grab.x).coerceIn(root.x,
         (root.x + width - size.width).coerceAtLeast(root.x)), pointerRoot.y - grab.y)
 
-    fun start(at: Offset) {
-        val id = visible.firstOrNull { bounds[it]?.contains(at) == true } ?: return
-        val rect = bounds.getValue(id)
+    fun start(id: String, at: Offset): Boolean {
+        if (id !in visible) return false
+        val rect = bounds[id] ?: return false
         before = arrangement.order
         arrangement.select(id)
-        release = null; active = id; lastTarget = null
+        release = null; active = id; lastTarget = null; lastPreview = null
         grab = at - rect.topLeft; size = rect.size; pointerRoot = root + at
         haptics.perform(DashFeedback.DRAG_STARTED)
+        return true
     }
 
-    fun target() {
+    fun target(density: Float) {
         val id = active ?: return
+        val fullWidth = size.width >= width * .8f
         val center = floatingRoot() - root + Offset(size.width / 2, size.height / 2)
-        val candidate = visible.firstOrNull { it != id && bounds[it]?.contains(center) == true }
+        val probe = CardLayoutPolicy.dropProbe(pointerRoot.y - root.y, center, density)
+        if (!CardLayoutPolicy.canPreviewDrop(lastPreview, probe, fullWidth, density)) return
+        val candidate = CardLayoutPolicy.dropTarget(visible, bounds, id, probe, fullWidth)
         if (candidate == null) { lastTarget = null; return }
         if (candidate == lastTarget) return
         lastTarget = candidate
+        lastPreview = probe
         arrangement.previewMove(visible, id, candidate)
         haptics.perform(DashFeedback.DRAG_SNAP)
     }
@@ -91,7 +98,7 @@ private class CardDragState(val arrangement: CardArrangement, val haptics: DashH
     fun end(cancel: Boolean) {
         val id = active ?: return
         release = CardRelease(id, floatingRoot(), ++sequence)
-        active = null; lastTarget = null
+        active = null; lastTarget = null; lastPreview = null
         if (cancel) arrangement.restore(before) else {
             arrangement.commit()
             haptics.perform(DashFeedback.DRAG_COMPLETED)
@@ -120,13 +127,16 @@ internal fun EditableCardGrid(
     }
     BackHandler(arrangement.editing) { finish() }
     val editing = arrangement.editing
+    val floating = drag.active != null || drag.release != null
     SideEffect {
         if (editing) session?.bind(arrangement, { drag.selectedRootBounds() },
             { drag.active != null || drag.resizing }, ::finish)
         else session?.release(arrangement)
     }
-    SideEffect { drag.visible = ids }
-    DisposableEffect(drag, session) { onDispose { finish(); session?.release(arrangement) } }
+    SideEffect { drag.visible = ids; host.floatingGrid = floating }
+    DisposableEffect(drag, host, session) {
+        onDispose { finish(); host.floatingGrid = false; session?.release(arrangement) }
+    }
     LaunchedEffect(drag.active, host) {
         if (drag.active == null) return@LaunchedEffect
         var previousFrame = withFrameNanos { it }
@@ -138,29 +148,30 @@ internal fun EditableCardGrid(
             if (abs(speed) > .1f) host.scroll.scrollBy(CardLayoutPolicy.boundedScroll(speed * seconds,
                 drag.root.y, drag.root.y + drag.height, host.viewport.top, host.viewport.bottom))
             // Layout coordinates follow actual scrolling even when the finger is stationary.
-            drag.target()
+            drag.target(density.density)
         }
     }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
+        BoxWithConstraints(Modifier.fillMaxWidth().zIndex(if (floating) 1f else 0f)) {
             val columns = CardLayoutPolicy.columns(maxWidth.value, density.fontScale)
             val slots = remember(ids, arrangement.compact, columns) { CardLayoutPolicy.slots(ids, arrangement.compact, columns) }
             val gap = with(density) { 12.dp.roundToPx() }
             Layout(modifier = Modifier.fillMaxWidth().onGloballyPositioned {
                 drag.root = it.positionInRoot(); drag.width = it.size.width.toFloat(); drag.height = it.size.height.toFloat()
-            }.pointerInput(drag) {
+            }.pointerInput(drag, density.density) {
                 try {
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val hit = drag.visible.firstOrNull { drag.bounds[it]?.contains(down.position) == true }
                         if (hit != null) {
-                            val start = if (arrangement.canDragDirectly(hit)) awaitTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
+                            val direct = arrangement.canDragDirectly(hit)
+                            if (direct && down.isConsumed) return@awaitEachGesture
+                            val start = if (direct) awaitTouchSlopOrCancellation(down.id) { change, _ -> change.consume() }
                                 else awaitLongPressOrCancellation(down.id)
-                            if (start != null) {
+                            if (start != null && drag.start(hit, down.position)) {
                                 start.consume()
-                                drag.start(down.position)
                                 drag.pointerRoot = drag.root + start.position
                                 val dropped = drag(start.id) { change ->
-                                    change.consume(); drag.pointerRoot = drag.root + change.position; drag.target()
+                                    change.consume(); drag.pointerRoot = drag.root + change.position; drag.target(density.density)
                                 }
                                 if (dropped) currentEvent.changes.forEach { it.consume() }
                                 drag.end(!dropped)
@@ -275,7 +286,7 @@ private fun EditableCard(id: String, label: String, drag: CardDragState, motion:
         }) {
             content()
             val tint = MaterialTheme.colorScheme.primary
-            Canvas(Modifier.matchParentSize()) {
+            if (selected || selectionAlpha.value > 0f) Canvas(Modifier.matchParentSize()) {
                 val alpha = selectionAlpha.value.coerceIn(0f, 1f)
                 if (alpha > 0f) drawRoundRect(tint.copy(alpha = alpha),
                     cornerRadius = androidx.compose.ui.geometry.CornerRadius(24.dp.toPx()), style = Stroke(2.dp.toPx()))
@@ -318,7 +329,12 @@ private fun ResizeHandle(id: String, label: String, drag: CardDragState, modifie
         }
     }
     DisposableEffect(id) { onDispose { end(true) } }
+    fun toggleSize() {
+        arrangement.toggleSize(id)
+        drag.haptics.perform(if (id in arrangement.compact) DashFeedback.TOGGLE_ON else DashFeedback.TOGGLE_OFF)
+    }
     Box(modifier.size(48.dp).onGloballyPositioned { root = it.positionInRoot() }
+        .pointerInput(id) { detectTapGestures(onTap = { toggleSize() }) }
         .pointerInput(id) {
             try { detectDragGestures(onDragStart = {
                 before = arrangement.compact; resizing = true; drag.resizing = true
@@ -337,7 +353,8 @@ private fun ResizeHandle(id: String, label: String, drag: CardDragState, modifie
             contentDescription = description
             role = Role.Button
             onClick(label = description) {
-                arrangement.toggleSize(id); drag.haptics.perform(DashFeedback.DRAG_SNAP); true
+                toggleSize()
+                true
             }
         }, contentAlignment = Alignment.Center) {
         Surface(Modifier.size(14.dp), shape = CircleShape, color = MaterialTheme.colorScheme.primary,

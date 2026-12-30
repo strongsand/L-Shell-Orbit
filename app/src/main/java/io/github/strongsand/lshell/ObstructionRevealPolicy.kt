@@ -19,14 +19,15 @@ internal object ObstructionRevealPolicy {
             if (squared > 1.02f) return@mapIndexedNotNull null
             val east = if (terminalFrame) e * cosine - n * sine else e
             val north = if (terminalFrame) -e * sine - n * cosine else n
-            val obstruction = 1f - usable
-            RevealSkyPoint(east, north, sqrt(squared), when {
-                usable < 0f -> SkyCellClass.UNREAD
-                obstruction <= .005f -> SkyCellClass.CLEAR
-                obstruction <= .25f -> SkyCellClass.PARTIAL
-                else -> SkyCellClass.BLOCKED
-            })
+            RevealSkyPoint(east, north, sqrt(squared), classify(usable))
         }
+    }
+
+    fun classify(usable: Float): SkyCellClass = when {
+        usable !in 0f..1f -> SkyCellClass.UNREAD
+        1f - usable <= .005f -> SkyCellClass.CLEAR
+        1f - usable <= .25f -> SkyCellClass.PARTIAL
+        else -> SkyCellClass.BLOCKED
     }
 
     fun alpha(progress: Float, radius: Float): Float {

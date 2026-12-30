@@ -5,18 +5,10 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.navigation.compose.currentBackStackEntryAsState
-import androidx.compose.animation.core.snap
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
-import androidx.compose.ui.unit.IntOffset
-import kotlin.math.roundToInt
 import androidx.navigation.compose.NavHost
 import androidx.navigation.createGraph
 import androidx.navigation.compose.composable
@@ -24,7 +16,6 @@ import androidx.navigation.compose.rememberNavController
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -34,8 +25,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -48,7 +41,6 @@ import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.background
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
@@ -64,7 +56,6 @@ import androidx.compose.material3.Text
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.ui.Alignment
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
@@ -78,7 +69,10 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.snapshotFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -88,10 +82,14 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.zIndex
 import io.github.strongsand.lshell.ar.SkyARScreen
 import io.github.strongsand.lshell.ar.arColorScheme
 import io.github.strongsand.lshell.core.data.ConnectionEvent
 import io.github.strongsand.lshell.core.data.TelemetrySample
+import io.github.strongsand.lshell.core.data.DishSignalSample
 import io.github.strongsand.lshell.core.data.LivePowerReading
 import io.github.strongsand.lshell.core.model.DishySnapshot
 import io.github.strongsand.lshell.core.network.grpc.DishyGrpcClient
@@ -99,6 +97,7 @@ import io.github.strongsand.lshell.beacon.BeaconRepository
 import io.github.strongsand.lshell.beacon.runtimeStatusOrNull
 import java.text.DateFormat
 import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -134,6 +133,10 @@ internal enum class MainTab(val icon: ImageVector) {
     TECHNICAL(OrbitSymbols.Tune),
     TRAFFIC(OrbitSymbols.Assessment)
 }
+
+/** Back and the title live in the top bar. Other destinations keep the heading inside the page. */
+internal val barTitledTabs = setOf(MainTab.HEALTH, MainTab.ENERGY, MainTab.OUTAGES, MainTab.HISTORY, MainTab.TIMELINE,
+    MainTab.SPEED, MainTab.NORMAL_TEST, MainTab.TEST_RESULTS, MainTab.SCHEDULED_TESTS, MainTab.SMART_TESTS)
 
 @Composable
 private fun MainTab.localizedLabel(): String = androidx.compose.ui.res.stringResource(when (this) {
@@ -174,14 +177,24 @@ private fun MainTab.localizedLabel(): String = androidx.compose.ui.res.stringRes
 fun LShellApp(snapshot: DishySnapshot, samples: List<TelemetrySample>, events: List<ConnectionEvent>,
                       initialTab: String? = null, initialTestId: Long? = null, initialReportEnd: Long? = null,
                       initialRequestId: Int = 0, initialSessionId: String? = null,
-                      livePower: LivePowerReading? = null) {
+                      livePower: LivePowerReading? = null, signalSamples: List<DishSignalSample> = emptyList()) {
     val appContext = LocalContext.current.applicationContext
     val beaconRepository = remember(appContext) { BeaconRepository.create(appContext) }
-    val beaconState = beaconRepository.state.collectAsState().value
-    val beaconWidgetRevision = beaconState.runtimeStatusOrNull()?.let {
-        listOf(beaconState::class.simpleName, it.recording, it.pendingRecords, it.lastSyncAtMillis, it.dishyAvailable)
-    } ?: listOf(beaconState::class.simpleName)
-    LaunchedEffect(beaconWidgetRevision) { refreshBeaconWidget(appContext) }
+    val currentBeaconState = beaconRepository.state.collectAsState()
+    LaunchedEffect(currentBeaconState) {
+        snapshotFlow {
+            val state = currentBeaconState.value
+            state.runtimeStatusOrNull()?.let {
+                listOf(state::class.simpleName, it.recording, it.pendingRecords, it.lastSyncAtMillis, it.dishyAvailable)
+            } ?: listOf(state::class.simpleName)
+        }.distinctUntilChanged().collect {
+            OrbitWidgetUpdates.onBeacon(appContext, !beaconRepository.requiresBluetoothSetup(),
+                currentBeaconState.value.runtimeStatusOrNull()?.takeIf { status ->
+                    // During a sync the status still holds the count from before it started.
+                    currentBeaconState.value !is io.github.strongsand.lshell.beacon.BeaconState.Syncing && status.pendingRecords != null
+                }?.pendingRecords)
+        }
+    }
     val lifecycleOwner = LocalLifecycleOwner.current
     // BLE permissions and discovery belong exclusively to BeaconScreen's Configure action.
     LaunchedEffect(beaconRepository) {
@@ -208,6 +221,8 @@ fun LShellApp(snapshot: DishySnapshot, samples: List<TelemetrySample>, events: L
             ?.takeIf { it.destination.route == tab.name }?.savedStateHandle?.set<Long?>(AppLaunchNavigation.REPORT_END, null)
         if (tab == MainTab.TRAFFIC) navigation.currentBackStackEntry
             ?.takeIf { it.destination.route == tab.name }?.savedStateHandle?.set<String?>(AppLaunchNavigation.SESSION_ID, null)
+        if (tab == MainTab.BEACON) navigation.currentBackStackEntry
+            ?.takeIf { it.destination.route == tab.name }?.savedStateHandle?.set(AppLaunchNavigation.BEACON_HOST_PAGE, false)
         if (tab == MainTab.EXTREME && navigation.currentDestination?.route == tab.name) {
             navigation.currentBackStackEntry?.savedStateHandle?.set<Long?>(ExtremeTestNavigation.REQUESTED_ID, null)
         }
@@ -226,6 +241,8 @@ fun LShellApp(snapshot: DishySnapshot, samples: List<TelemetrySample>, events: L
             ?.set<Long?>(AppLaunchNavigation.REPORT_END, null)
         if (tab == MainTab.TRAFFIC) navigation.currentBackStackEntry?.savedStateHandle
             ?.set<String?>(AppLaunchNavigation.SESSION_ID, null)
+        if (tab == MainTab.BEACON) navigation.currentBackStackEntry?.savedStateHandle
+            ?.set(AppLaunchNavigation.BEACON_HOST_PAGE, false)
         // Ordinary entry must discard a saved result request even when reusing a route.
         if (tab == MainTab.SPEED) navigation.currentBackStackEntry?.savedStateHandle
             ?.set<Long?>(SpeedTestNavigation.REQUESTED_ID, null)
@@ -239,6 +256,10 @@ fun LShellApp(snapshot: DishySnapshot, samples: List<TelemetrySample>, events: L
                 MainTab.EXTREME -> handle?.set(ExtremeTestNavigation.REQUESTED_ID, initialTestId)
                 MainTab.REPORTS -> handle?.set(AppLaunchNavigation.REPORT_END, initialReportEnd)
                 MainTab.TRAFFIC -> handle?.set(AppLaunchNavigation.SESSION_ID, initialSessionId)
+                MainTab.BEACON -> handle?.set(
+                    AppLaunchNavigation.BEACON_HOST_PAGE,
+                    AppLaunchNavigation.isBeaconHostRequest(initialTab)
+                )
                 else -> Unit
             }
             handle?.set(AppLaunchNavigation.REQUEST_ID, initialRequestId)
@@ -249,13 +270,18 @@ fun LShellApp(snapshot: DishySnapshot, samples: List<TelemetrySample>, events: L
     val selectedTab = MainTab.entries.firstOrNull { it.name == currentEntry?.destination?.route } ?: MainTab.HOME
     var hudVisible by rememberSaveable { mutableStateOf(true) }
     val motion = LocalOrbitMotion.current
+    val rightToLeft = LocalLayoutDirection.current == LayoutDirection.Rtl
+    val lateralPx = with(LocalDensity.current) { 28.dp.roundToPx() }
+    val verticalPx = with(LocalDensity.current) { 16.dp.roundToPx() }
+    fun direction(from: String?, to: String?, back: Boolean) =
+        OrbitMotion.pageDirection(from, to, back, rightToLeft)
     // Route structure is constant. Read live values inside destination composition,
     // so a new sample does not rebuild the entire graph or invalidate Router/Functions.
     val currentSnapshot = rememberUpdatedState(snapshot)
     val currentSamples = rememberUpdatedState(samples)
+    val currentSignalSamples = rememberUpdatedState(signalSamples)
     val currentEvents = rememberUpdatedState(events)
     val currentLivePower = rememberUpdatedState(livePower)
-    val currentBeaconState = rememberUpdatedState(beaconState)
     androidx.compose.animation.SharedTransitionLayout {
     val sharedScope = this
     Box(Modifier.fillMaxSize().observeCardEditorTouches(cardEditorSession)) {
@@ -278,16 +304,18 @@ fun LShellApp(snapshot: DishySnapshot, samples: List<TelemetrySample>, events: L
                             Row(Modifier.fillMaxWidth().statusBarsPadding()
                                 .padding(horizontal = 20.dp, vertical = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                                Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
+                                val titled = tab in barTitledTabs
+                                if (titled) IconButton(onClick = hapticClick { navigation.popBackStack() }) {
+                                    Icon(OrbitSymbols.ArrowBack, stringResource(R.string.antenna_back))
+                                } else Box(Modifier.size(32.dp), contentAlignment = Alignment.Center) {
                                     Icon(painterResource(R.drawable.ic_dish_antenna), null,
                                         modifier = Modifier.size(31.dp), tint = MaterialTheme.colorScheme.primary)
                                 }
                                 Column(Modifier.weight(1f)) {
-                                    Text("L-Shell Orbit", style = MaterialTheme.typography.titleLarge)
-                                    orbitFunctions.firstOrNull { it.route == tab.name && tab !in listOf(MainTab.TRAFFIC, MainTab.PREFERENCES) }?.let {
-                                        Text(stringResource(it.title), Modifier.orbitSharedBounds("destination:" + tab.name),
-                                            style = MaterialTheme.typography.labelMedium)
-                                    }
+                                    Text("L-Shell Orbit", style = if (titled) MaterialTheme.typography.labelMedium
+                                        else MaterialTheme.typography.titleLarge)
+                                    if (titled) Text(tab.localizedLabel(), Modifier.orbitSharedBounds("destination:" + tab.name)
+                                        .semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                                 }
                             }
                         }
@@ -331,7 +359,7 @@ fun LShellApp(snapshot: DishySnapshot, samples: List<TelemetrySample>, events: L
                         }
                         MainTab.NORMAL_TEST -> SpeedTestScreen(Modifier.padding(padding))
                         MainTab.TEST_RESULTS -> TestResultsScreen(Modifier.padding(padding),
-                            onBack = { navigation.popBackStack() }, onExtremeArchive = { navigate(MainTab.EXTREME_HISTORY) })
+                            onExtremeArchive = { navigate(MainTab.EXTREME_HISTORY) })
                         MainTab.DIAGNOSTICS -> DiagnosticsHomeScreen(Modifier.padding(padding)) { destination ->
                             navigate(when (destination) {
                                 DiagnosticDestination.HEALTH -> MainTab.HEALTH
@@ -343,10 +371,10 @@ fun LShellApp(snapshot: DishySnapshot, samples: List<TelemetrySample>, events: L
                                 DiagnosticDestination.EXTREME_HISTORY -> MainTab.EXTREME_HISTORY
                             })
                         }
-                        MainTab.HEALTH -> InstallationHealthScreen(currentSnapshot.value, Modifier.padding(padding)) { navigation.popBackStack() }
-                        MainTab.ENERGY -> EnergyScreen(currentSamples.value, Modifier.padding(padding), currentLivePower.value, currentSnapshot.value) { navigation.popBackStack() }
-                        MainTab.TIMELINE -> SmartTimelineScreen(Modifier.padding(padding)) { navigation.popBackStack() }
-                        MainTab.OUTAGES -> OutagesScreen(Modifier.padding(padding)) { navigation.popBackStack() }
+                        MainTab.HEALTH -> InstallationHealthScreen(currentSnapshot.value, Modifier.padding(padding))
+                        MainTab.ENERGY -> EnergyScreen(currentSamples.value, Modifier.padding(padding), currentLivePower.value, currentSnapshot.value)
+                        MainTab.TIMELINE -> SmartTimelineScreen(Modifier.padding(padding))
+                        MainTab.OUTAGES -> OutagesScreen(Modifier.padding(padding))
                         MainTab.EXTREME -> {
                             val requestedId by entry.savedStateHandle
                                 .getStateFlow<Long?>(ExtremeTestNavigation.REQUESTED_ID, null).collectAsState()
@@ -387,12 +415,23 @@ fun LShellApp(snapshot: DishySnapshot, samples: List<TelemetrySample>, events: L
                         MainTab.SETTINGS -> FunctionsScreen(Modifier.padding(padding).consumeWindowInsets(padding)) { route -> navigate(MainTab.valueOf(route)) }
                         MainTab.PREFERENCES -> OrbitSettingsScreen(Modifier.padding(padding).consumeWindowInsets(padding),
                             onBack = { navigation.popBackStack() },onTechnical = { navigate(MainTab.TECHNICAL) })
-                        MainTab.BEACON -> BeaconScreen(currentBeaconState.value, beaconRepository, Modifier.padding(padding),
-                            onBack = { navigation.popBackStack() },
-                            onOpenHistory = { navigate(MainTab.HISTORY) })
+                        MainTab.BEACON -> {
+                            val openHost by entry.savedStateHandle
+                                .getStateFlow(AppLaunchNavigation.BEACON_HOST_PAGE, false).collectAsState()
+                            val requestId by entry.savedStateHandle
+                                .getStateFlow(AppLaunchNavigation.REQUEST_ID, 0).collectAsState()
+                            BeaconScreen(
+                                state = currentBeaconState.value,
+                                repository = beaconRepository,
+                                modifier = Modifier.padding(padding),
+                                openHostOnRequest = openHost,
+                                hostRequestId = requestId,
+                                onBack = { navigation.popBackStack() },
+                                onOpenHistory = { navigate(MainTab.HISTORY) }
+                            )
+                        }
                         MainTab.SCHEDULED_TESTS, MainTab.SMART_TESTS -> AutomaticTestsScreen(
-                            smart = tab == MainTab.SMART_TESTS, modifier = Modifier.padding(padding).consumeWindowInsets(padding),
-                            onBack = { navigation.popBackStack() })
+                            smart = tab == MainTab.SMART_TESTS, modifier = Modifier.padding(padding).consumeWindowInsets(padding))
                         MainTab.DOWNLOAD, MainTab.UPLOAD, MainTab.LATENCY, MainTab.SIGNAL, MainTab.POWER ->
                             MetricDetailScreen(when (tab) {
                                 MainTab.DOWNLOAD -> MetricDetailKind.DOWNLOAD
@@ -403,7 +442,7 @@ fun LShellApp(snapshot: DishySnapshot, samples: List<TelemetrySample>, events: L
                             }, currentSnapshot.value, Modifier.padding(padding).let {
                                 if (tab == MainTab.DOWNLOAD || tab == MainTab.UPLOAD) it.consumeWindowInsets(padding) else it
                             }, onBack = { navigation.popBackStack() }, liveSamples = currentSamples.value, liveEvents = currentEvents.value,
-                                livePower = currentLivePower.value)
+                                livePower = currentLivePower.value, signalSamples = currentSignalSamples.value)
                     }
                 }
             }
@@ -413,15 +452,18 @@ fun LShellApp(snapshot: DishySnapshot, samples: List<TelemetrySample>, events: L
     }
     NavHost(navigation, graph = graph,
         modifier = Modifier.fillMaxSize(),
-        enterTransition = { fadeIn(tween(if (motion) 180 else 0)) },
-        exitTransition = { fadeOut(tween(if (motion) 120 else 0)) },
-        popEnterTransition = { fadeIn(tween(if (motion) 180 else 0)) },
-        popExitTransition = { fadeOut(tween(if (motion) 120 else 0)) })
+        enterTransition = { OrbitMotion.pageEnter(direction(initialState.destination.route, targetState.destination.route, false),
+            lateralPx, verticalPx, motion) },
+        exitTransition = { OrbitMotion.pageExit(direction(initialState.destination.route, targetState.destination.route, false),
+            lateralPx, verticalPx, motion) },
+        popEnterTransition = { OrbitMotion.pageEnter(direction(initialState.destination.route, targetState.destination.route, true),
+            lateralPx, verticalPx, motion) },
+        popExitTransition = { OrbitMotion.pageExit(direction(initialState.destination.route, targetState.destination.route, true),
+            lateralPx, verticalPx, motion) })
     AnimatedVisibility(selectedTab != MainTab.ALIGNMENT && (selectedTab != MainTab.SKY || hudVisible),
         modifier = Modifier.align(Alignment.BottomCenter),
-        enter = fadeIn(tween(if (motion) 180 else 0)) + slideInVertically(
-            animationSpec = if (motion) spring(dampingRatio = .9f, stiffness = 380f) else snap(), initialOffsetY = { it / 4 }),
-        exit = fadeOut(tween(if (motion) 120 else 0))) {
+        enter = OrbitMotion.pageEnter(OrbitPageDirection(y = 1), 0, verticalPx, motion),
+        exit = OrbitMotion.pageExit(OrbitPageDirection(y = -1), 0, verticalPx, motion)) {
         DashNavigation(selectedTab, ::navigate)
     }
     } }
@@ -435,7 +477,7 @@ private fun DashNavigation(selected: MainTab, onSelect: (MainTab) -> Unit) {
             val showLabel = maxWidth >= 390.dp && LocalDensity.current.fontScale <= 1.2f
             Row(Modifier.widthIn(max = 640.dp).fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
                 verticalAlignment = Alignment.CenterVertically) {
-                val mainTabs = listOf(MainTab.HOME, MainTab.DISH, MainTab.NETWORK, MainTab.SETTINGS)
+                val mainTabs = BottomNavigationPresentation.primaryTabs
                 val selectedIndex = BottomNavigationPresentation.index(selected)
                 var lastIndex by remember { mutableIntStateOf(selectedIndex.coerceAtLeast(0)) }
                 LaunchedEffect(selectedIndex) { if (selectedIndex >= 0) lastIndex = selectedIndex }
@@ -443,34 +485,49 @@ private fun DashNavigation(selected: MainTab, onSelect: (MainTab) -> Unit) {
                 val indicatorIndex = animateFloatAsState(if (selectedIndex >= 0) selectedIndex.toFloat() else lastIndex.toFloat(),
                     OrbitMotion.spec(OrbitMotionRole.SPATIAL, motion), label = "moving nav indicator")
                 val indicatorAlpha = animateFloatAsState(if (selectedIndex >= 0) 1f else 0f,
-                    tween(if (motion) 140 else 0), label = "nav indicator visibility")
+                    OrbitMotion.spec(OrbitMotionRole.STATE, motion), label = "nav indicator visibility")
                 val amoled = LocalExperience.current.theme == OrbitTheme.AMOLED
                 Surface(Modifier.weight(1f), color = if (amoled) MaterialTheme.colorScheme.background else MaterialTheme.colorScheme.surfaceContainerHigh,
                     tonalElevation = if (amoled) 0.dp else 2.dp, shadowElevation = if (amoled) 0.dp else 2.dp, shape = DashDesign.pill) {
                     BoxWithConstraints(Modifier.fillMaxWidth().height(64.dp).padding(6.dp).clip(DashDesign.pill)) {
                         val cellWidth = maxWidth / mainTabs.size
                         val cellWidthPx = with(LocalDensity.current) { cellWidth.toPx() }
+                        val physicalDirection = if (LocalLayoutDirection.current == LayoutDirection.Rtl) -1 else 1
                         Surface(Modifier.width(cellWidth).height(52.dp)
-                            .offset { IntOffset((cellWidthPx * indicatorIndex.value.coerceIn(0f, mainTabs.lastIndex.toFloat())).roundToInt(), 0) }
-                            .graphicsLayer { alpha = indicatorAlpha.value },
+                            .align(Alignment.TopStart)
+                            .graphicsLayer {
+                                translationX = physicalDirection * cellWidthPx *
+                                    indicatorIndex.value.coerceIn(0f, mainTabs.lastIndex.toFloat())
+                                alpha = indicatorAlpha.value.coerceIn(0f, 1f)
+                            },
                             color = MaterialTheme.colorScheme.primaryContainer, shape = DashDesign.pill) {}
                         Row(Modifier.fillMaxWidth().selectableGroup(), verticalAlignment = Alignment.CenterVertically) {
                             mainTabs.forEachIndexed { index, tab ->
                                 val tabLabel = tab.localizedLabel()
                                 val active = selectedIndex == index
                                 val interaction = remember(tab) { MutableInteractionSource() }
-                                val iconScale = animateFloatAsState(if (active) 1.06f else 1f,
+                                val labelProgress = animateFloatAsState(if (active && showLabel) 1f else 0f,
+                                    OrbitMotion.spec(OrbitMotionRole.STATE, motion), label = "nav label")
+                                val iconScale = animateFloatAsState(if (active && motion) 1.06f else 1f,
                                     OrbitMotion.spec(OrbitMotionRole.SETTLE, motion), label = "nav emphasis")
-                                Column(Modifier.weight(1f).height(52.dp)
+                                Box(Modifier.weight(1f).height(52.dp)
                                     .pressMotion(interaction, .97f).clip(DashDesign.pill)
                                     .selectable(active, interactionSource = interaction, indication = androidx.compose.material3.ripple(),
                                         role = Role.Tab, onClick = hapticClick(DashFeedback.NAVIGATION) { onSelect(tab) })
                                     .semantics { contentDescription = tabLabel }
-                                    .padding(horizontal = 4.dp, vertical = 4.dp),
-                                    horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                                    .padding(horizontal = 4.dp, vertical = 4.dp), contentAlignment = Alignment.Center) {
                                     val tint = if (active) MaterialTheme.colorScheme.onPrimaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                                    Icon(tab.icon, null, Modifier.size(24.dp).graphicsLayer { scaleX = iconScale.value; scaleY = iconScale.value }, tint)
-                                    if (active && showLabel) Text(tabLabel, Modifier.clearAndSetSemantics {},
+                                    Icon(tab.icon, null, Modifier.size(24.dp).graphicsLayer {
+                                        translationY = -8.dp.toPx() * labelProgress.value.coerceIn(0f, 1f)
+                                        scaleX = iconScale.value
+                                        scaleY = iconScale.value
+                                    }, tint)
+                                    if (showLabel) Text(tabLabel, Modifier.fillMaxWidth().align(Alignment.BottomCenter)
+                                        .graphicsLayer {
+                                            val progress = labelProgress.value.coerceIn(0f, 1f)
+                                            alpha = progress
+                                            translationY = 4.dp.toPx() * (1f - progress)
+                                        }.clearAndSetSemantics {}, textAlign = TextAlign.Center,
                                         style = MaterialTheme.typography.labelMedium, color = tint, maxLines = 1)
                                 }
                             }
@@ -478,23 +535,20 @@ private fun DashNavigation(selected: MainTab, onSelect: (MainTab) -> Unit) {
                     }
                 }
                 val arInteraction = remember { MutableInteractionSource() }
-                var arRotationTarget by remember { mutableStateOf(0f) }
-                LaunchedEffect(selected == MainTab.SKY) {
-                    if (selected == MainTab.SKY) arRotationTarget += 360f
-                }
-                val arRotation by animateFloatAsState(arRotationTarget,
-                    if (LocalOrbitMotion.current) spring(dampingRatio = 0.9f, stiffness = 220f) else snap(), label = "AR activation")
+                val arSelected = selected == MainTab.SKY
+                val arRotation = animateFloatAsState(if (arSelected && motion) -12f else 0f,
+                    OrbitMotion.spec(OrbitMotionRole.SETTLE, motion), label = "AR activation")
+                val arContainer by animateColorAsState(
+                    if (arSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiaryContainer,
+                    OrbitMotion.spec(OrbitMotionRole.STATE, motion), label = "AR background")
                 val arLabel = stringResource(R.string.polish_ar_open)
-                Surface(onClick = hapticClick(DashFeedback.SPECIAL) {
-                    if (selected == MainTab.SKY) arRotationTarget += 360f
-                    onSelect(MainTab.SKY)
-                }, interactionSource = arInteraction, shape = DashDesign.cookie,
-                    color = if (selected == MainTab.SKY) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiaryContainer,
-                    contentColor = if (selected == MainTab.SKY) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onTertiaryContainer,
+                Surface(onClick = hapticClick(DashFeedback.SPECIAL) { onSelect(MainTab.SKY) },
+                    interactionSource = arInteraction, shape = DashDesign.cookie, color = arContainer,
+                    contentColor = if (arSelected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onTertiaryContainer,
                     modifier = Modifier.size(60.dp).pressMotion(arInteraction, 0.9f)
-                        .graphicsLayer { rotationZ = arRotation }
-                        .semantics { contentDescription = arLabel; this.selected = selected == MainTab.SKY }) {
-                    Column(Modifier.graphicsLayer { rotationZ = -arRotation },
+                        .graphicsLayer { rotationZ = arRotation.value }
+                        .semantics { contentDescription = arLabel; this.selected = arSelected }) {
+                    Column(Modifier.graphicsLayer { rotationZ = -arRotation.value },
                         horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
                         Icon(OrbitSymbols.CameraAlt, null, Modifier.size(24.dp))
                         Text("AR", Modifier.clearAndSetSemantics {}, style = MaterialTheme.typography.labelSmall)
@@ -520,14 +574,15 @@ private fun DishDiagnosticsScreen(
     val controls = rememberDishControlState()
     val listScroll = androidx.compose.foundation.lazy.rememberLazyListState()
     val editorScroll = rememberCardEditorScroll(listScroll)
+    var technicalOpen by rememberSaveable { mutableStateOf(false) }
+    var allEvents by rememberSaveable { mutableStateOf(false) }
     LazyColumn(modifier.fillMaxSize().cardEditorViewport(editorScroll), state = listScroll,
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 24.dp)) {
         item("title") {
             Text(stringResource(R.string.function_dish), Modifier.padding(bottom = 12.dp),
                 style = MaterialTheme.typography.headlineMedium)
         }
-        item("status") { Column { DishStatusHeroCard(snapshot, latestPower); Spacer(Modifier.height(12.dp)) } }
-        item("controls") { Column { DishControlCard(snapshot, controls); Spacer(Modifier.height(16.dp)) } }
+        item("status") { Column { DishStatusHeroCard(snapshot, latestPower, keepPreviewOnNarrowLayout = true); Spacer(Modifier.height(12.dp)) } }
         if (snapshot.alerts.getActiveAlertsList().isNotEmpty()) {
             item("alerts") { Column { AlertsCard(snapshot.alerts.getActiveAlertsList()); Spacer(Modifier.height(16.dp)) } }
         }
@@ -535,30 +590,70 @@ private fun DishDiagnosticsScreen(
         item("obstruction-map") {
             Column { ObstructionMapCard(snapshot.deviceInfo.boresightAzimuthDeg, obstructionMap); Spacer(Modifier.height(16.dp)) }
         }
-        item("hardware") { Column { HardwareInfoCard(snapshot); Spacer(Modifier.height(16.dp)) } }
-        item("orientation") {
-            Column {
-                DataCard(stringResource(R.string.ui_signal_and_orientation)) {
-                    InfoRow(stringResource(R.string.metric_detail_signal), signalLabel(snapshot.latency.isSnrAboveNoiseFloor))
-                    InfoRow(stringResource(R.string.ui_azimuth), "${snapshot.deviceInfo.boresightAzimuthDeg}°")
-                    InfoRow(stringResource(R.string.ui_elevation), "${snapshot.deviceInfo.boresightElevationDeg}°")
-                    InfoRow(stringResource(R.string.ui_valid_time),
-                        stringResource(R.string.ui_duration_seconds_short, snapshot.obstruction.validSeconds.toInt()))
-                }
+        item("telemetry-charts") {
+            Column(Modifier.zIndex(if (editorScroll.floatingGrid) 1f else 0f)) {
+                TelemetryCharts(samples, beaconHistoryRevision, editorScroll, snapshot, latestPower)
                 Spacer(Modifier.height(20.dp))
             }
         }
-        item("telemetry-charts") { Column { TelemetryCharts(samples, beaconHistoryRevision, editorScroll, snapshot, latestPower); Spacer(Modifier.height(20.dp)) } }
-        item("events") {
-            DataCard(stringResource(R.string.ui_events_observed_by_the_app)) {
-                if (events.isEmpty()) Text(stringResource(R.string.ui_no_changes_recorded_in_this_session))
-                events.forEach { event ->
-                    InfoRow(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(event.timestamp)), telemetryLabel(event.description))
+        item("controls") { Column { DishControlCard(snapshot, controls); Spacer(Modifier.height(16.dp)) } }
+        item("technical") {
+            Column {
+                ReportDisclosure(stringResource(R.string.beacon_details_title), "antenna-technical",
+                    expanded = technicalOpen, onExpandedChange = { technicalOpen = it }, summary = {
+                        Text(stringResource(R.string.antenna_technical_summary), style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    })
+                Spacer(Modifier.height(16.dp))
+            }
+        }
+        // Separate lazy items keep their stable keys and are composed only while open.
+        if (technicalOpen) {
+            item("hardware") { Column(orbitItemFade()) { HardwareInfoCard(snapshot); Spacer(Modifier.height(16.dp)) } }
+            if (snapshot.livePowerSource() != null) item("power-supply") {
+                Column(orbitItemFade()) { DishPowerCard(snapshot); Spacer(Modifier.height(16.dp)) }
+            }
+            item("orientation") {
+                Column(orbitItemFade()) {
+                    DataCard(stringResource(R.string.ui_signal_and_orientation)) {
+                        val now = System.currentTimeMillis()
+                        val signal = snapshot.freshSignalQuality(now)
+                        val fresh = snapshot.hasFreshSignalStatus(now)
+                        val unavailable = stringResource(R.string.editorial_no_reading)
+                        val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
+                        val azimuth = if (fresh) antennaAngleLabel(snapshot.deviceInfo.boresightAzimuthDeg, locale) else null
+                        val elevation = if (fresh) antennaAngleLabel(snapshot.deviceInfo.boresightElevationDeg, locale) else null
+                        val validSeconds = snapshot.obstruction.validSeconds.takeIf { fresh && it.isFinite() && it >= 0f }
+                        InfoRow(stringResource(R.string.metric_detail_signal),
+                            signal?.let { dishSignalPercentText(it) } ?: unavailable)
+                        InfoRow(stringResource(R.string.dish_signal_snr_estimate),
+                            signal?.let { dishSnrText(it) } ?: unavailable)
+                        InfoRow(stringResource(R.string.metric_detail_above_noise),
+                            if (fresh) signalLabel(snapshot.latency.isSnrAboveNoiseFloor) else unavailable)
+                        InfoRow(stringResource(R.string.ui_azimuth), azimuth ?: unavailable, missing = azimuth == null)
+                        InfoRow(stringResource(R.string.ui_elevation), elevation ?: unavailable, missing = elevation == null)
+                        InfoRow(stringResource(R.string.ui_valid_time),
+                            validSeconds?.let { trafficShortDuration(it.toInt() * 1_000L) } ?: unavailable,
+                            missing = validSeconds == null)
+                    }
+                    Spacer(Modifier.height(20.dp))
                 }
+            }
+            item("events") {
+                Box(orbitItemFade()) { DataCard(stringResource(R.string.ui_events_observed_by_the_app)) {
+                    if (events.isEmpty()) Text(stringResource(R.string.ui_no_changes_recorded_in_this_session))
+                    (if (allEvents) events else events.take(ANTENNA_EVENT_PREVIEW)).forEach { event ->
+                        InfoRow(DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(event.timestamp)), telemetryLabel(event.description))
+                    }
+                    if (!allEvents && events.size > ANTENNA_EVENT_PREVIEW) androidx.compose.material3.TextButton(
+                        onClick = hapticClick { allEvents = true }) { Text(stringResource(R.string.traffic_see_all)) }
+                } }
             }
         }
     }
 }
+
+private const val ANTENNA_EVENT_PREVIEW = 5
 
 private class DishControlState(val client: DishyGrpcClient, val scope: kotlinx.coroutines.CoroutineScope) {
     val pending = mutableStateOf<DishyGrpcClient.Control?>(null)

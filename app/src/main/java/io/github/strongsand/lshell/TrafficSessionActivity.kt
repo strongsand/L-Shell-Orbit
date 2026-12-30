@@ -5,7 +5,30 @@ import io.github.strongsand.lshell.core.model.DishySnapshot
 import java.util.Locale
 import kotlin.math.roundToInt
 
-enum class TrafficSessionMode { DOWNLOAD, UPLOAD, ENERGY, BOTH }
+enum class TrafficSessionMode {
+    DOWNLOAD, UPLOAD, ENERGY, BOTH;
+    val includesDownload get() = this == DOWNLOAD || this == BOTH
+}
+
+/** Wall and monotonic time read together when the recording began, within the same boot. */
+internal data class TrafficSessionAnchor(val wallMs: Long, val elapsedMs: Long) {
+    companion object {
+        /**
+         * Now, on the recording's own time line. Only when the wall clock is before the start does the
+         * measured monotonic duration replace it, as a corrected clock must not make the end unusable.
+         */
+        fun now(session: TrafficSession, wallMs: Long, elapsedMs: Long, anchor: TrafficSessionAnchor?): Long = when {
+            wallMs >= session.startedAt -> wallMs
+            anchor == null || elapsedMs < anchor.elapsedMs -> session.startedAt
+            else -> maxOf(session.startedAt, anchor.wallMs + (elapsedMs - anchor.elapsedMs))
+        }
+        /** Last time a recording was seen running, for one that ended without a stop. */
+        fun lastSeen(session: TrafficSession, checkpoint: Long?, wallMs: Long): Long {
+            val seen = maxOf(session.startedAt, checkpoint ?: session.startedAt)
+            return if (wallMs >= session.startedAt) minOf(seen, wallMs) else seen
+        }
+    }
+}
 
 /** Lifecycle effects are injected so the same decisions can be checked without Android stubs. */
 internal object TrafficSessionLifecycle {

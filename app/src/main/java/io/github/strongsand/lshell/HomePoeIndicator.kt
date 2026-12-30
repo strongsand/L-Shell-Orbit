@@ -17,7 +17,6 @@ import java.util.Locale
 /** Reuses the existing shared router lease; never feeds graphs or history. */
 @Composable
 internal fun rememberPoeInputVolts(snapshot: DishySnapshot): Float? {
-    if (!CandidatePublicationPolicy.POE_INPUT) return null
     val telemetry by rememberRouterTelemetry(includeDetails = false)
     // Existing Dishy updates reevaluate age; no UI/network polling timer is added.
     val available = snapshot.isOnline && !snapshot.isFromCache &&

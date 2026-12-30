@@ -68,8 +68,11 @@ internal object TestHistory {
             val db = store.writableDatabase
             db.beginTransaction()
             try {
+                // A recovered execution is saved again and must not lose the dish already recorded.
+                val dish = state.dishId ?: db.rawQuery("SELECT dish_id FROM connection_tests WHERE test_id = ?", arrayOf(test.id))
+                    .use { if (it.moveToFirst()) it.getString(0) else null }
                 db.insertWithOnConflict("connection_tests", null, ContentValues().apply {
-                    put("test_id", test.id); put("started_at", test.start)
+                    put("test_id", test.id); put("started_at", test.start); put("dish_id", dish)
                     put("payload", test.json().put("detail", historicalTestDetail(state)).toString())
                 }, SQLiteDatabase.CONFLICT_REPLACE)
                 // One year of compact test results; report snapshots have independent retention.
@@ -78,9 +81,9 @@ internal object TestHistory {
             } finally { db.endTransaction() }
         }
     }
-    fun between(store: HistoryStore, start: Long, end: Long): List<RecordedTest> =
-        store.readableDatabase.rawQuery("SELECT payload FROM connection_tests WHERE started_at >= ? AND started_at < ? ORDER BY started_at, test_id",
-            arrayOf(start.toString(), end.toString())).use { cursor ->
+    fun between(store: HistoryStore, start: Long, end: Long, scope: AntennaScope = AntennaScope.All): List<RecordedTest> =
+        store.readableDatabase.rawQuery("SELECT payload FROM connection_tests WHERE started_at >= ? AND started_at < ?${scope.condition} ORDER BY started_at, test_id",
+            arrayOf(start.toString(), end.toString()) + scope.arguments).use { cursor ->
             buildList { while (cursor.moveToNext()) add(RecordedTest.parse(JSONObject(cursor.getString(0)))) }
         }
 }

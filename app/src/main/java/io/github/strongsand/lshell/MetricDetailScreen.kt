@@ -23,12 +23,15 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
 import io.github.strongsand.lshell.beacon.BeaconPreferences
 import io.github.strongsand.lshell.core.data.ConnectionEvent
+import io.github.strongsand.lshell.core.data.DishSignalSample
 import io.github.strongsand.lshell.core.data.TelemetrySample
 import io.github.strongsand.lshell.core.data.LivePowerReading
 import io.github.strongsand.lshell.core.model.DishySnapshot
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.text.DateFormat
+import java.util.Date
 import java.util.Locale
 
 enum class MetricDetailKind { DOWNLOAD, UPLOAD, LATENCY, SIGNAL, POWER }
@@ -36,7 +39,7 @@ internal fun MetricDetailKind.historyMetric() = when (this) {
     MetricDetailKind.DOWNLOAD -> HistoricalMetric.DOWNLOAD
     MetricDetailKind.UPLOAD -> HistoricalMetric.UPLOAD
     MetricDetailKind.LATENCY -> HistoricalMetric.LATENCY
-    MetricDetailKind.SIGNAL -> HistoricalMetric.LOSS
+    MetricDetailKind.SIGNAL -> HistoricalMetric.SIGNAL_QUALITY
     MetricDetailKind.POWER -> HistoricalMetric.POWER
 }
 private data class MetricDetailView(val series: MetricHistorySeries, val traffic: TrafficSummary?,
@@ -47,12 +50,14 @@ private data class MetricDetailView(val series: MetricHistorySeries, val traffic
 fun MetricDetailScreen(kind: MetricDetailKind, snapshot: DishySnapshot, modifier: Modifier = Modifier,
     onBack: () -> Unit, liveSamples: List<TelemetrySample> = emptyList(),
     @Suppress("UNUSED_PARAMETER") liveEvents: List<ConnectionEvent> = emptyList(),
-    livePower: LivePowerReading? = null) {
+    livePower: LivePowerReading? = null, signalSamples: List<DishSignalSample> = emptyList()) {
     val context = LocalContext.current
     val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val antennas by AntennaProfiles.state.collectAsState()
+    val scope = antennas.home
     var minutes by rememberSaveable(kind) { mutableIntStateOf(15) }
     var revision by remember { mutableIntStateOf(0) }
-    var view by remember(kind, minutes) { mutableStateOf<MetricDetailView?>(null) }
+    var view by remember(kind, minutes, scope) { mutableStateOf<MetricDetailView?>(null) }
     var failed by remember(kind, minutes) { mutableStateOf(false) }
     var loading by remember(kind, minutes) { mutableStateOf(true) }
     DisposableEffect(lifecycle, context) {
@@ -66,23 +71,28 @@ fun MetricDetailScreen(kind: MetricDetailKind, snapshot: DishySnapshot, modifier
     }
     // Existing telemetry drives refresh; no RPC, new collector, speedtest or background timer.
     val cadence = if (minutes <= 30) 5_000 else 30_000
-    LaunchedEffect(kind, minutes, snapshot.timestamp / cadence, revision, lifecycle) {
+    val refreshAt = remember(kind, snapshot.timestamp, liveSamples) {
+        if (kind == MetricDetailKind.SIGNAL) snapshot.timestamp else historyRefreshTime(snapshot.timestamp, liveSamples)
+    }
+    LaunchedEffect(kind, minutes, refreshAt / cadence, revision, lifecycle, scope) {
         lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             loading = true; failed = false
             try {
                 val end = System.currentTimeMillis()
                 val start = end - minutes * 60_000L
-                val stored = withContext(Dispatchers.IO) { HistoryStore(context).use { it.between(start - 5_000, end) } }
-                val live = liveSamples.filter { it.timestamp >= start - 5_000 && it.timestamp < end }.map {
-                    HistoryEntry(it.timestamp, if (it.isHistory) "terminal_history" else "reading", "",
-                        it.downloadMbps, it.uploadMbps, it.latencyMs, it.dropPercent, powerWatts = it.powerWatts)
-                }
-                val current = snapshot.takeIf { it.isOnline && !it.isFromCache && it.timestamp in start until end }?.let {
-                    listOf(HistoryEntry(it.timestamp, "reading", "", it.throughput.downlinkMbps, it.throughput.uplinkMbps,
-                        it.latency.popPingLatencyMs, it.latency.popPingDropRate * 100, it.obstruction.obstructionPercentage))
-                }.orEmpty()
+                val stored = withContext(Dispatchers.IO) { HistoryStore(context).use { it.between(start - 5_000, end, scope) } }
                 view = withContext(Dispatchers.Default) {
-                    val rows = stored + live + current
+                    val live = if (kind == MetricDetailKind.SIGNAL) {
+                        signalSamples.filter { it.timestamp in (start - 5_000) until end }
+                            .map { HistoryEntry(it.timestamp, "reading", "", signalQuality = it.quality?.raw) }
+                    } else liveSamples.filter { it.timestamp in (start - 5_000) until end && scope.includes(it.dishId) }.map { it.toHistoryEntry() }
+                    val current = snapshot.takeIf { it.isOnline && !it.isFromCache && it.timestamp in start until end && scope.includes(it.dishId) }?.let {
+                        listOf(HistoryEntry(it.timestamp, "reading", "", it.throughput.downlinkMbps, it.throughput.uplinkMbps,
+                            it.latency.popPingLatencyMs, it.latency.popPingDropRate * 100, it.obstruction.obstructionPercentage,
+                            signalQuality = it.signalQuality?.raw))
+                    }.orEmpty()
+                    val rows = if (kind == MetricDetailKind.SIGNAL) stored + live + current
+                        else mergeTelemetryHistory(stored, live) + current
                     val series = MetricHistorySeriesBuilder.build(rows, kind.historyMetric(), start, end)
                     val values = series.values.sorted()
                     val traffic = if (kind == MetricDetailKind.DOWNLOAD || kind == MetricDetailKind.UPLOAD)
@@ -115,6 +125,7 @@ fun MetricDetailScreen(kind: MetricDetailKind, snapshot: DishySnapshot, modifier
         MetricDetailKind.DOWNLOAD, MetricDetailKind.UPLOAD -> "Mbps"
         MetricDetailKind.LATENCY -> "ms"; MetricDetailKind.SIGNAL -> "%"; MetricDetailKind.POWER -> "W"
     }
+    val locale = LocalConfiguration.current.locales[0] ?: Locale.getDefault()
     LazyColumn(modifier.fillMaxSize().padding(horizontal = 16.dp), contentPadding = PaddingValues(top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(16.dp)) {
         item(key = "heading") { Column {
@@ -132,7 +143,7 @@ fun MetricDetailScreen(kind: MetricDetailKind, snapshot: DishySnapshot, modifier
             if (kind == MetricDetailKind.POWER) PoeVoltageCard(snapshot)
         } }
         item(key = "period") {
-            Surface(Modifier.fillMaxWidth(), shape = DashDesign.section,
+            Surface(Modifier.fillMaxWidth().orbitSharedBounds("metric:${kind.name}"), shape = DashDesign.section,
                 color = MaterialTheme.colorScheme.surfaceContainerLow) {
                 BoxWithConstraints(Modifier.fillMaxWidth().padding(16.dp)) {
                     if (maxWidth / LocalDensity.current.fontScale < 280.dp) {
@@ -176,7 +187,9 @@ fun MetricDetailScreen(kind: MetricDetailKind, snapshot: DishySnapshot, modifier
                 }
             }
         } else if (data != null) {
-            item(key = "chart") { MetricDetailChart(data.series, if (kind == MetricDetailKind.SIGNAL) stringResource(R.string.traffic_loss) else title, unit) }
+            item(key = "chart") {
+                MetricDetailChart(data.series, title, unit, fixedMaximum = 100.0.takeIf { kind == MetricDetailKind.SIGNAL })
+            }
             item(key = "summary") {
                 Surface(Modifier.fillMaxWidth().expressiveReveal("summary-$kind-$minutes", distance = 6.dp),
                     shape = DashDesign.section, color = MaterialTheme.colorScheme.surfaceContainerLow) {
@@ -185,7 +198,11 @@ fun MetricDetailScreen(kind: MetricDetailKind, snapshot: DishySnapshot, modifier
                         val s = data.traffic
                         MetricStatPair(stringResource(R.string.traffic_mean), trafficValue(s?.mean ?: data.mean, unit),
                             stringResource(R.string.metric_detail_median), trafficValue(s?.median ?: data.median, unit))
-                        MetricStatPair(stringResource(R.string.traffic_minimum), trafficValue(data.minimum, unit),
+                        val minimum = if (s != null) s.usefulMinimum else data.minimum
+                        val minimumValue = if (s != null && minimum != null)
+                            "${formatCurrentMbps(minimum.toFloat(), locale)} $unit" else trafficValue(minimum, unit)
+                        MetricStatPair(stringResource(if (s != null) R.string.traffic_minimum else R.string.ui_minimum),
+                            minimumValue,
                             stringResource(R.string.metric_peak), trafficValue(s?.peak ?: data.maximum, unit))
                         if (s != null) {
                             listOf("30 s" to s.sustained30s, "1 min" to s.sustained1m, "5 min" to s.sustained5m).forEach { (window, value) ->
@@ -211,7 +228,7 @@ private fun CurrentMetricReadingValue(kind: MetricDetailKind, snapshot: DishySna
         MetricDetailKind.DOWNLOAD -> R.string.traffic_download
         MetricDetailKind.UPLOAD -> R.string.traffic_upload
         MetricDetailKind.LATENCY -> R.string.traffic_latency
-        MetricDetailKind.SIGNAL -> R.string.traffic_loss
+        MetricDetailKind.SIGNAL -> R.string.metric_detail_signal
         MetricDetailKind.POWER -> R.string.editorial_dish_power
     })
     val unit = when (kind) {
@@ -224,8 +241,16 @@ private fun CurrentMetricReadingValue(kind: MetricDetailKind, snapshot: DishySna
     val number = if (reading.state == CurrentMetricState.AVAILABLE)
         if (kind == MetricDetailKind.LATENCY) formatCurrentLatency(checkNotNull(reading.value), locale)
         else formatCurrentMbps(checkNotNull(reading.value), locale) else ""
+    val signal = snapshot.signalQuality.takeIf {
+        kind == MetricDetailKind.SIGNAL && reading.state == CurrentMetricState.AVAILABLE
+    }
+    val snr = signal?.let { stringResource(R.string.dish_signal_snr_value, dishSnrText(it)) }
+    val observed = signal?.let {
+        stringResource(R.string.dish_signal_observed,
+            DateFormat.getTimeInstance(DateFormat.MEDIUM, locale).format(Date(snapshot.timestamp)))
+    }
     val value = when (reading.state) {
-        CurrentMetricState.AVAILABLE -> "$number $unit"
+        CurrentMetricState.AVAILABLE -> signal?.let { dishSignalPercentText(it) } ?: "$number $unit"
         CurrentMetricState.WAITING -> stringResource(R.string.metric_detail_current_waiting)
         CurrentMetricState.UNAVAILABLE -> stringResource(R.string.metric_detail_current_unavailable)
         CurrentMetricState.DISCONNECTED -> stringResource(R.string.metric_detail_current_disconnected)
@@ -234,16 +259,19 @@ private fun CurrentMetricReadingValue(kind: MetricDetailKind, snapshot: DishySna
         when (kind) {
             MetricDetailKind.DOWNLOAD, MetricDetailKind.UPLOAD -> stringResource(R.string.test_rate_accessible, number)
             MetricDetailKind.LATENCY -> stringResource(R.string.metric_detail_current_latency_spoken, number)
-            MetricDetailKind.SIGNAL -> stringResource(R.string.metric_detail_current_loss_spoken, number)
+            MetricDetailKind.SIGNAL -> stringResource(R.string.metric_detail_current_signal_spoken, number)
             MetricDetailKind.POWER -> stringResource(R.string.metric_detail_current_power_spoken, number)
         } else value
-    val accessibility = stringResource(R.string.metric_detail_current_accessible, title, spokenValue)
+    val accessibility = listOfNotNull(stringResource(R.string.metric_detail_current_accessible, title, spokenValue),
+        snr, observed).joinToString(". ")
     Column(modifier.clearAndSetSemantics { contentDescription = accessibility },
         verticalArrangement = Arrangement.spacedBy(6.dp)) {
         Text(stringResource(R.string.metric_detail_current), style = MaterialTheme.typography.labelLarge,
             color = MaterialTheme.colorScheme.onSurfaceVariant)
         MetricDetailValueText(value, style = if (reading.state == CurrentMetricState.AVAILABLE)
             MaterialTheme.typography.titleLarge else MaterialTheme.typography.titleMedium)
+        snr?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+        observed?.let { Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant) }
     }
 }
 @Composable
@@ -258,7 +286,7 @@ private fun MetricPeriodControl(minutes: Int, modifier: Modifier = Modifier, sel
 private fun MetricPeriodMenu(minutes: Int, select: (Int) -> Unit) {
     var expanded by remember { mutableStateOf(false) }
     Box {
-        FilledTonalButton(onClick = hapticClick { expanded = true }) { Text(metricPeriodLabel(minutes)); Icon(OrbitSymbols.ExpandMore, null, Modifier.size(20.dp)) }
+        FilledTonalButton(onClick = hapticClick { expanded = true }) { Text(metricPeriodLabel(minutes)); OrbitChevron(expanded, Modifier.size(20.dp)) }
         DropdownMenu(expanded, { expanded = false }) {
             listOf(5, 15, 30, 60, 120, 360, 1440).forEach { value ->
                 DropdownMenuItem(text = { Text(metricPeriodLabel(value)) }, onClick = hapticClick { select(value); expanded = false },
@@ -290,7 +318,7 @@ private fun MetricStat(label: String, value: String, modifier: Modifier = Modifi
 }
 @Composable
 private fun MetricSignalContext(snapshot: DishySnapshot, obstructions: Int) {
-    val recent = snapshot.isOnline && !snapshot.isFromCache && System.currentTimeMillis() - snapshot.timestamp in 0..10_000
+    val recent = snapshot.hasFreshSignalStatus(System.currentTimeMillis())
     Surface(Modifier.fillMaxWidth(), shape = DashDesign.section, color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.padding(DashDesign.inset), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             Text(stringResource(R.string.metric_detail_link), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)

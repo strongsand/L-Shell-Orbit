@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="ar_controls">Sky controls</string>
+    <string name="ar_close_controls">Close sky controls</string>
+    <string name="ar_view_options">Display</string>
+    <string name="ar_camera_permission">Allow camera access for the live sky view.</string>
+    <string name="ar_precise_location">Precise location</string>
+    <string name="ar_location_permission">Allow precise location to position the satellites.</string>
+    <string name="ar_retry_camera">Retry camera</string>
+    <string name="ar_calibration_distance">%1$.1f / 20 m</string>
+</resources>

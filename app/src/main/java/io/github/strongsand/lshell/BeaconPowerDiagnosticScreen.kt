@@ -53,11 +53,16 @@ internal fun BeaconPowerDiagnosticScreen(repository: BeaconRepository, modifier:
                 val external = address.takeIf { it.isNotEmpty() }?.let {
                     BeaconPowerHttpClient(BeaconPowerEndpoint.parse(it))
                 }
+                var energyDisabled = false
                 beaconPowerUpdates(read = {
                     if (external == null) repository.readPowerDiagnostic() else external.read()
+                }, waitForNext = {
+                    // Status still detects remote mode changes; no dedicated electrical polling.
+                    delay(if (energyDisabled) 30_000 else 5000)
                 }).collect { response ->
                     if (testAddress == address && connectionRevision == revision) response.fold(
                         onSuccess = { status ->
+                            energyDisabled = status.operation?.let { !it.active.energyEnabled } == true
                             val received = SystemClock.elapsedRealtime()
                             now = received
                             session = session.accept(status.device.id,
@@ -88,7 +93,7 @@ internal fun BeaconPowerDiagnosticScreen(repository: BeaconRepository, modifier:
         }
         Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text(stringResource(R.string.power_diagnostic_help), color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(stringResource(R.string.power_refresh_help), style = MaterialTheme.typography.bodySmall)
+            Text(stringResource(R.string.power_mode_refresh_help), style = MaterialTheme.typography.bodySmall)
             Text(stringResource(if (testAddress.isEmpty()) R.string.power_source_configured else R.string.power_source_test),
                 style = MaterialTheme.typography.labelLarge)
             if (testAddress.isNotEmpty()) Text(testAddress, style = MaterialTheme.typography.bodySmall)
@@ -263,4 +268,7 @@ private fun BeaconPowerCondition.label(): Int = when (this) {
     BeaconPowerCondition.SENSOR_DISCONNECTED -> R.string.power_sensor_disconnected
     BeaconPowerCondition.STALE -> R.string.power_stale
     BeaconPowerCondition.OFFLINE -> R.string.power_offline
+    BeaconPowerCondition.DISABLED -> R.string.power_mode_disabled
+    BeaconPowerCondition.UNCONFIGURED -> R.string.power_sensor_unconfigured
+    BeaconPowerCondition.SENSOR_ABSENT -> R.string.power_sensor_absent
 }

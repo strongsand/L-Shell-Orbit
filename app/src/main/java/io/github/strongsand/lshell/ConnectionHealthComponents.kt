@@ -34,8 +34,8 @@ import kotlin.math.abs
             Text(stringResource(healthGradeLabel(r.grade)), style = MaterialTheme.typography.headlineMedium)
             ui.stability?.let { Text(stringResource(R.string.health_ui_stability_trend, stringResource(healthTrendLabel(it))), style = MaterialTheme.typography.titleMedium) }
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                HealthBadge(stringResource(if (r.closed) R.string.health_ui_closed else R.string.health_ui_ongoing))
-                HealthBadge(stringResource(R.string.health_ui_coverage_chip, healthDecimal(t.coverage, 0)))
+                HealthBadge(stringResource(if (r.closed) R.string.health_closed else R.string.health_ui_ongoing))
+                HealthBadge(stringResource(R.string.health_ui_coverage_chip, healthDecimal(t.coverage)))
                 HealthBadge(stringResource(R.string.health_ui_confidence_chip, stringResource(healthConfidenceLabel(r.confidence))))
             }
             if (r.grade == HealthGrade.INSUFFICIENT)
@@ -53,7 +53,7 @@ import kotlin.math.abs
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.health_ui_overview), Modifier.semantics { heading() }, style = MaterialTheme.typography.titleLarge)
         val tiles: List<@Composable () -> Unit> = listOf(
-            { HealthMetric(OrbitSymbols.CheckCircle, R.string.health_availability, healthValue(t.availability, "%", digits = 1), stringResource(R.string.health_ui_observed_only)) },
+            { HealthMetric(OrbitSymbols.CheckCircle, R.string.health_availability, healthValue(t.availability, "%", digits = 2), stringResource(R.string.health_ui_observed_only)) },
             { HealthMetric(OrbitSymbols.Timeline, R.string.health_latency, healthValue(t.metric("latency").percentile(.5), "ms", true), stringResource(R.string.reports_median)) },
             { HealthMetric(OrbitSymbols.Wifi, R.string.health_loss, healthValue(t.metric("loss").mean, "%"), stringResource(R.string.reports_mean)) },
             { HealthMetric(OrbitSymbols.Speed, R.string.health_ui_speed, "",
@@ -106,12 +106,12 @@ import kotlin.math.abs
 }
 @Composable internal fun HealthInsights(ui: HealthReportUi) {
     HealthCard(R.string.health_insights) {
-        ui.insights.forEach { key -> when (key) {
+        ui.highlights.forEach { key -> when (key) {
             "smart_bias" -> Text(stringResource(R.string.health_smart_bias), style = MaterialTheme.typography.bodyMedium)
             "latency_streak" -> Text(stringResource(R.string.health_latency_streak))
             else -> ui.changes.firstOrNull { it.metric == key }?.let { HealthChangeRow(it) }
         } }
-        if (ui.insights.size < 5) ui.bestLatencyWindow?.let { Text(stringResource(R.string.health_best_latency, it.window * 6, (it.window + 1) * 6)) }
+        if (ui.highlights.size < 5) ui.bestLatencyWindow?.let { Text(stringResource(R.string.health_best_latency, it.window * 6, (it.window + 1) * 6)) }
     }
 }
 @Composable internal fun HealthDisclosure(title: Int, key: String, icon: ImageVector? = null,

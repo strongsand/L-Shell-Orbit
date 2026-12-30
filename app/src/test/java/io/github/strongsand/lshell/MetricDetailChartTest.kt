@@ -12,6 +12,22 @@ class MetricDetailChartTest {
     private fun reduce(series: MetricHistorySeries, buckets: Int = 10) =
         MetricChartPresentation.reduce(series, MetricTimeViewport(series.start, series.end), buckets)
 
+    @Test fun highlightBandsFollowViewportWithoutMarkingAdjacentIntervals() {
+        val viewport = MetricTimeViewport(start + 10_000, start + 20_000)
+        val episodes = listOf(
+            MetricTimeViewport(start, start + 10_000),
+            MetricTimeViewport(start + 7_000, start + 12_000),
+            MetricTimeViewport(start + 15_000, start + 18_000),
+            MetricTimeViewport(start + 19_000, start + 24_000),
+            MetricTimeViewport(start + 20_000, start + 26_000),
+        )
+        assertEquals(listOf(
+            MetricTimeViewport(start + 10_000, start + 12_000),
+            MetricTimeViewport(start + 15_000, start + 18_000),
+            MetricTimeViewport(start + 19_000, start + 20_000),
+        ), episodes.mapNotNull(viewport::intersection))
+    }
+
     @Test fun noDataProducesEmptyPlotAndFiniteAxis() {
         assertTrue(reduce(series(emptyList())).isEmpty())
         val scale = MetricChartScale.from(emptyList())

@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="power_title">Power Monitor</string>
-    <string name="power_development">Desarrollo de Beacon</string>
     <string name="power_simulated">DATOS SIMULADOS</string>
     <string name="power_diagnostic_help">Lecturas eléctricas recibidas por HTTP. Los datos no se guardan en el historial de Starlink.</string>
     <string name="power_sensor">Estado del sensor</string>

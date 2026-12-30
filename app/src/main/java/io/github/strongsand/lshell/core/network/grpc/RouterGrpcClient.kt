@@ -59,13 +59,32 @@ data class RouterInfo(
     val alerts: List<RouterAlert>,
     val networks: List<RouterNetworkInfo>,
     val clients: List<RouterClientInfo>,
-    val poeInput: RouterPoeReading? = null
+    val poeInput: RouterPoeReading? = null,
+    /** False when the client list was not requested or its request failed; [clients] may be partial. */
+    val clientsAvailable: Boolean = true,
+    /** False when diagnostics were not requested or failed; an empty list is not "no networks". */
+    val networksAvailable: Boolean = true
 ) { val hasPendingUpdate: Boolean get() = RouterAlert.INSTALL_PENDING in alerts }
 
 class RouterGrpcClient(
     private val host: String = "192.168.1.1",
-    private val port: Int = 9000
+    private val port: Int = 9000,
+    private val timeoutMs: Long = 4_000L,
+    private val elapsed: () -> Long = android.os.SystemClock::elapsedRealtime
 ) {
+    /** One endpoint and one sampling interval for comparing raw client counters. */
+    internal suspend fun fetchClientCounters(): Result<List<RouterClientInfo>> = withContext(Dispatchers.IO) {
+        val channel = OkHttpChannelBuilder.forAddress(host, port).usePlaintext().build()
+        try {
+            val response = DeviceGrpcKt.DeviceCoroutineStub(channel).withDeadlineAfter(4, TimeUnit.SECONDS)
+                .handle(Request.newBuilder().setWifiGetClients(WifiGetClientsRequest.getDefaultInstance()).build())
+            check(response.hasWifiGetClients())
+            Result.success(response.wifiGetClients.clientsList.map(WifiClient::toRouterClientInfo))
+        } catch (e: CancellationException) { throw e }
+        catch (e: Exception) { Result.failure(e) }
+        finally { channel.shutdownNow() }
+    }
+
     suspend fun reboot(): Result<Unit> = withContext(Dispatchers.IO) {
         val channel = OkHttpChannelBuilder.forAddress(host, port).usePlaintext().build()
         try {
@@ -80,8 +99,10 @@ class RouterGrpcClient(
     suspend fun fetch(includeDetails: Boolean = true): Result<RouterInfo> = withContext(Dispatchers.IO) {
         val channel = OkHttpChannelBuilder.forAddress(host, port).usePlaintext().build()
         try {
-            val stub = DeviceGrpcKt.DeviceCoroutineStub(channel).withDeadlineAfter(4, TimeUnit.SECONDS)
-            val response = stub.handle(
+            // A deadline starts when the stub is created, so each request needs its own.
+            suspend fun request(request: Request) = DeviceGrpcKt.DeviceCoroutineStub(channel)
+                .withDeadlineAfter(timeoutMs, TimeUnit.MILLISECONDS).handle(request)
+            val response = request(
                 Request.newBuilder().setGetStatus(DishGetStatusRequest.getDefaultInstance()).build()
             )
             if (!response.hasWifiGetStatus()) {
@@ -89,18 +110,19 @@ class RouterGrpcClient(
             }
             val status = response.wifiGetStatus
             // Timestamp the status receipt, not the later clients/diagnostics requests.
-            val poeInput = if (io.github.strongsand.lshell.CandidatePublicationPolicy.POE_INPUT)
-                status.poeInputReading(android.os.SystemClock.elapsedRealtime()) else null
+            val poeInput = status.poeInputReading(elapsed())
             // `wifi_get_status.clients` can be only a transient subset on some router builds.
             // Always ask the dedicated client endpoint too and merge both snapshots.
             val detailedClients = if (includeDetails) runCatching {
-                stub.handle(Request.newBuilder().setWifiGetClients(WifiGetClientsRequest.getDefaultInstance()).build())
-                    .wifiGetClients.clientsList
-            }.getOrElse { if (it is CancellationException) throw it; emptyList() } else emptyList()
-            val clients = if (includeDetails) status.clientsList + detailedClients else emptyList()
+                val answer = request(Request.newBuilder().setWifiGetClients(WifiGetClientsRequest.getDefaultInstance()).build())
+                check(answer.hasWifiGetClients())
+                answer.wifiGetClients.clientsList
+            }.getOrElse { if (it is CancellationException) throw it; null } else null
+            val clients = if (includeDetails) status.clientsList + detailedClients.orEmpty() else emptyList()
             val networks = if (includeDetails) runCatching {
-                stub.handle(Request.newBuilder().setGetDiagnostics(GetDiagnosticsRequest.getDefaultInstance()).build())
-                    .wifiGetDiagnostics.networksList.map { network ->
+                val answer = request(Request.newBuilder().setGetDiagnostics(GetDiagnosticsRequest.getDefaultInstance()).build())
+                check(answer.hasWifiGetDiagnostics())
+                answer.wifiGetDiagnostics.networksList.map { network ->
                         RouterNetworkInfo(
                             domain = network.domain,
                             ipv4 = network.ipv4,
@@ -110,7 +132,7 @@ class RouterGrpcClient(
                             wifi5Clients = network.clients5Ghz
                         )
                     }
-            }.getOrElse { if (it is CancellationException) throw it; emptyList() } else emptyList()
+            }.getOrElse { if (it is CancellationException) throw it; null } else null
             val info = status.deviceInfo
             val alerts = status.alerts
             Result.success(RouterInfo(
@@ -128,8 +150,10 @@ class RouterGrpcClient(
                 dishPingMs = status.dishPingLatencyMs.takeIf { it.isFinite() && it > 0f },
                 popPingMs = status.popPingLatencyMs.takeIf { it.isFinite() && it > 0f },
                 alerts = alerts.toRouterAlerts(),
-                networks = networks,
+                networks = networks.orEmpty(),
                 poeInput = poeInput,
+                clientsAvailable = detailedClients != null,
+                networksAvailable = networks != null,
                 clients = clients.map(WifiClient::toRouterClientInfo)
                     .groupBy { it.mac.ifBlank { it.ipv4.ifBlank { it.name } } }
                     .map { (_, versions) ->

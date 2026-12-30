@@ -56,7 +56,8 @@ internal class BeaconPowerHttpClient(private val endpoint: BeaconPowerEndpoint) 
         identity = id // pin across reconnects; a different server identity requires an explicit new session
         readBeaconPowerDiagnostic(device, info = { Result.success(device) }, status = {
             val json = request("/v1/status")
-            Result.success(BeaconRuntimeStatus(device, electrical = BeaconPowerParser.parse(json, capabilities)))
+            Result.success(BeaconRuntimeStatus(device, electrical = BeaconPowerParser.parse(json, capabilities),
+                operation = BeaconModeProtocol.parse(json, capabilities)))
         })
     } catch (cancelled: CancellationException) { throw cancelled }
     catch (error: Exception) { Result.failure(error) }

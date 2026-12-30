@@ -33,4 +33,20 @@ class AppLaunchNavigationTest {
             assertNull(AppLaunchNavigation.destination(it, 0, null))
         }
     }
+
+    @Test fun beaconHostNotificationRouteMapsToBeaconAndConsumesOnce() {
+        val resolved = AppLaunchNavigation.resolveTabExtra(openTab = null, route = AppLaunchNavigation.ROUTE_BEACON_HOST)
+        assertEquals(AppLaunchNavigation.ROUTE_BEACON_HOST, resolved)
+        assertTrue(AppLaunchNavigation.isBeaconHostRequest(resolved))
+        assertFalse(AppLaunchNavigation.isBeaconHostRequest(MainTab.BEACON.name))
+        assertEquals(MainTab.BEACON, AppLaunchNavigation.destination(resolved, 3, null))
+        assertNull(AppLaunchNavigation.destination(resolved, 3, 3))
+        assertEquals(MainTab.BEACON, AppLaunchNavigation.destination(resolved, 4, 3))
+        assertEquals("REPORTS", AppLaunchNavigation.resolveTabExtra(openTab = "REPORTS", route = AppLaunchNavigation.ROUTE_BEACON_HOST))
+    }
+
+    @Test fun widgetsRequestHomeWithItsOwnRouteAndOnlyOnce() {
+        assertEquals(MainTab.HOME, AppLaunchNavigation.destination(AppLaunchNavigation.ROUTE_HOME, 4, 3))
+        assertNull(AppLaunchNavigation.destination(AppLaunchNavigation.ROUTE_HOME, 4, 4))
+    }
 }

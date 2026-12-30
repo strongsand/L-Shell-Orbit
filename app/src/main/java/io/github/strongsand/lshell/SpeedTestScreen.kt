@@ -8,15 +8,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.foundation.interaction.MutableInteractionSource
-import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -54,10 +51,6 @@ fun SpeedTestScreen(modifier: Modifier = Modifier, requestedId: Long? = null) {
     val startTest = rememberConnectionTestStart(ConnectionTestKind.NORMAL)
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(16.dp)) {
-        Text(androidx.compose.ui.res.stringResource(R.string.function_speed), style = MaterialTheme.typography.headlineLarge)
-        Spacer(Modifier.height(8.dp))
-        Text(androidx.compose.ui.res.stringResource(R.string.editorial_speed_help))
-        Spacer(Modifier.height(20.dp))
         val onRun: () -> Unit = {
             selectedId = null
             val before = controller.state.value
@@ -66,45 +59,35 @@ fun SpeedTestScreen(modifier: Modifier = Modifier, requestedId: Long? = null) {
             if (after.kind == ConnectionTestKind.NORMAL && (after.active || after.id != before.id)) selectedId = after.id
         }
         if (routerResult != null) NormalTestResult(state, !running, onRun)
-        else TestCard(androidx.compose.ui.res.stringResource(R.string.function_speed),
-            androidx.compose.ui.res.stringResource(R.string.editorial_speed_summary), routerError,
-            running && own, running, onRun)
-        if (running && own) {
+        else if (running && own) TestActivityCard(state, onStop = { controller.stop(state.id) })
+        else TestCard(routerError, running, onRun)
+        if (!(running && own)) {
             Spacer(Modifier.height(12.dp))
-            TestActivityCard(state, onStop = { controller.stop(state.id) })
+            ReportDisclosure(androidx.compose.ui.res.stringResource(R.string.product_how_it_works), "speed-test-how") {
+                Text(androidx.compose.ui.res.stringResource(R.string.editorial_speed_help))
+                Text(androidx.compose.ui.res.stringResource(R.string.editorial_speed_supported))
+            }
         }
-        Spacer(Modifier.height(12.dp))
-        Text(androidx.compose.ui.res.stringResource(R.string.editorial_speed_supported),
-            style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
     }
 }
 
 @Composable
-private fun TestCard(
-    title: String,
-    description: String,
-    error: String?,
-    running: Boolean,
-    disabled: Boolean,
-    onRun: () -> Unit
-) {
+private fun TestCard(error: String?, disabled: Boolean, onRun: () -> Unit) {
     Card(Modifier.fillMaxWidth().testContentMotion(), shape = DashDesign.hero,
         colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow)) {
         Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                 ExpressiveIcon(OrbitSymbols.Speed, MaterialTheme.colorScheme.primaryContainer, MaterialTheme.colorScheme.onPrimaryContainer)
-                Text(title, style = MaterialTheme.typography.titleLarge)
+                Text(androidx.compose.ui.res.stringResource(R.string.editorial_speed_summary), Modifier.weight(1f),
+                    style = MaterialTheme.typography.bodyLarge)
             }
-            Text(description, style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant)
             if (error != null) {
                 Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
             val interaction = remember { MutableInteractionSource() }
             Button(onClick = hapticClick(DashFeedback.SPECIAL, onRun), enabled = !disabled,
                 interactionSource = interaction, modifier = Modifier.pressMotion(interaction, 0.96f)) {
-                if (running) CircularProgressIndicator(modifier = Modifier.padding(end = 8.dp).size(18.dp), strokeWidth = 2.dp)
-                Text(if (running) androidx.compose.ui.res.stringResource(R.string.editorial_measuring) else androidx.compose.ui.res.stringResource(R.string.editorial_start_test))
+                Text(androidx.compose.ui.res.stringResource(R.string.editorial_start_test))
             }
         }
     }
@@ -120,15 +103,11 @@ private fun NormalTestResult(state: ConnectionTestState, canStart: Boolean, onRu
         TestResultBanner(androidx.compose.ui.res.stringResource(R.string.product_normal_test),
             androidx.compose.ui.res.stringResource(model.title), null, success)
         TestResultRates(model.metrics)
-        TestResultFacts(model.metrics, model.durationSeconds?.let { testNotificationDuration(context, it) },
-            latencyLabel = normalTestLatencyLabel(state.result))
-        if (state.result?.latencySource == TestLatencySource.POP_TELEMETRY)
-            Text(androidx.compose.ui.res.stringResource(R.string.test_pop_latency_summary),
-                style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        TestResultFacts(model.metrics, model.durationSeconds?.let { testNotificationDuration(context, it) })
         val interaction = remember { MutableInteractionSource() }
         Button(onClick = hapticClick(DashFeedback.SPECIAL, onRun), enabled = canStart,
             interactionSource = interaction, modifier = Modifier.fillMaxWidth().pressMotion(interaction, .96f)) {
-            Text(androidx.compose.ui.res.stringResource(R.string.editorial_start_test))
+            Text(androidx.compose.ui.res.stringResource(R.string.speed_test_again))
         }
     }
 }

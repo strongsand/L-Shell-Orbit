@@ -91,8 +91,8 @@ internal fun TestValueText(value: String, style: androidx.compose.ui.text.TextSt
     val motion = LocalOrbitMotion.current
     if (!motion) { Text(value, modifier = modifier, style = style, color = color); return }
     AnimatedContent(value, modifier.clearAndSetSemantics { text = androidx.compose.ui.text.AnnotatedString(value) }, transitionSpec = {
-        (fadeIn(tween(160)) + scaleIn(
-            OrbitMotion.spec(OrbitMotionRole.SETTLE, true), initialScale = .96f)) togetherWith fadeOut(tween(80))
+        (fadeIn(OrbitMotion.arrive(190)) + scaleIn(
+            OrbitMotion.spec(OrbitMotionRole.SETTLE, true), initialScale = .98f)) togetherWith fadeOut(OrbitMotion.depart(115))
     }, label = "test exact value") { text -> Text(text, style = style, color = color) }
 }
 
@@ -163,12 +163,6 @@ internal fun TestActivityCard(state: ConnectionTestState, onStop: (() -> Unit)? 
                 }
             }
             TestTransferLine(state)
-            if (state.kind == ConnectionTestKind.NORMAL) {
-                val ping = normalLiveLatency(state, now)?.let { stringResource(R.string.test_latency_value,
-                    String.format(java.util.Locale.getDefault(), "%.1f", it)) }
-                    ?: stringResource(R.string.test_metric_unavailable)
-                Text(stringResource(R.string.test_pop_latency_live, ping), style = MaterialTheme.typography.bodyMedium)
-            }
             if (state.startedAt > 0) Text(testNotificationDuration(context,
                 ((now - state.startedAt).coerceAtLeast(0L)) / 1000), style = MaterialTheme.typography.labelLarge)
             if (progress != null) LinearProgressIndicator(progress = { animatedProgress.coerceIn(0f, 1f) },

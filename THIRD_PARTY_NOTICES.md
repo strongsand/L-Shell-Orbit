@@ -55,6 +55,9 @@ L-Shell Orbit does not bundle a private or additional CA certificate. HTTPS conn
   Local adaptations: Compose ImageVector conversion, Android tint/uniform scale
   and retained RTL mirroring. Semantic aliases and source checksums are recorded
   in `tools/material-symbols.json` and `tools/material-symbols-sources.json`.
+  The pairing NFC and QR scanner vectors use the same pinned revision in
+  `sharedUi`. The Beacon Android APK includes the upstream license with its
+  pairing icons.
   The unmodified upstream Apache license and local provenance notice are shipped
   in `app/src/main/assets/licenses/material-symbols-LICENSE.txt` and
   `material-symbols-NOTICE.txt`. There is no separate upstream NOTICE at this
@@ -63,7 +66,7 @@ L-Shell Orbit does not bundle a private or additional CA certificate. HTTPS conn
 
 - **starlink-grpc-tools** by `sparky8512` was used as a community reference for interacting with the observable local Starlink gRPC service. The project is released under The Unlicense: https://github.com/sparky8512/starlink-grpc-tools. This attribution does not assert that its source code was incorporated directly into L-Shell Orbit.
 - L-Shell Orbit has used the MIT-licensed Dishylink project as an implementation reference. Dishylink code or branding must not be copied without retaining its copyright and license notice.
-- The custom L-Shell Orbit icon supplied by the project owner remains distributed under `GPL-3.0-or-later` in the derived Android vectors `app/src/main/res/drawable/ic_dish_antenna.xml`, `app/src/main/res/drawable/ic_dish_antenna_launcher.xml` and `app/src/main/res/drawable/ic_dish_antenna_launcher_monochrome.xml`. The original editable SVG is no longer included in this source tree; its removal does not change the attribution or license of the distributed derivatives.
+- `app/src/main/res/raw/group_3_source.svg` is the editable source for the custom L-Shell Orbit icon supplied by the project owner and is distributed with the project under `GPL-3.0-or-later`.
 
 ## Protocol interoperability definitions
 

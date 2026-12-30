@@ -1,19 +1,13 @@
 # Store screenshots
 
-The five PT-BR PNGs are 1484 x 2948 pixels and show Portuguese UI in this order:
+Store-listing PNGs are 1600 x 3200 pixels across `en-US`, `pt-BR` and `es-ES`:
 
-1. `pt-BR/images/phoneScreenshots/1.png`: Home, including router PoE input voltage.
-2. `pt-BR/images/phoneScreenshots/2.png`: obstruction map.
-3. `pt-BR/images/phoneScreenshots/3.png`: Functions.
-4. `pt-BR/images/phoneScreenshots/4.png`: traffic monitor.
-5. `pt-BR/images/phoneScreenshots/5.png`: extreme test result.
+1. `1.png`: Live dish status on Home (connection, temperature, PoE, live speed/latency/power).
+2. `2.png`: Terminal overview and sky obstruction map.
+3. `3.png`: Energy consumption with today's usage and customizable period window.
+4. `4.png`: Home screen widgets (`en-US` and `pt-BR`).
+5. `5.png`: L-Shell Beacon local sync without cloud.
 
-English retains seven historical Portuguese fallback images. Its `4.png` has JPEG
-content despite its filename. Spanish has no dedicated screenshot set. These
-images are store-listing material, not a hardware compatibility certification.
-
-For new captures, use consistent themes and readable text. Do not include private
-notifications, credentials, pairing codes, precise locations or unnecessary
-network/device identifiers. Keep simulated electrical readings clearly labeled.
-Use the matching image extension and review the actual language before adding
-captures to a locale's `images/phoneScreenshots/` directory.
+These images are store-listing material, not a hardware compatibility certification.
+For future captures, use consistent themes and readable text, keep private notifications,
+credentials, pairing codes and precise locations out of frame, and use matching image extensions.

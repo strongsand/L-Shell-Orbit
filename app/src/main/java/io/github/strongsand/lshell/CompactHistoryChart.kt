@@ -136,7 +136,7 @@ internal fun PassiveHistoryPlot(series: MetricHistorySeries, description: String
             }
         }
     }
-    Box(drawing.then(if (description == null) Modifier else Modifier.semantics { contentDescription = description }))
+    Box(Modifier.chartReveal(series.start, series.end).then(drawing).then(if (description == null) Modifier else Modifier.semantics { contentDescription = description }))
 }
 
 internal fun ColorScheme.chartOriginColor(origin: TrafficOrigin): Color = when (origin) {

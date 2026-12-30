@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Role selector -->
+    <string name="beacon_role_connect">Conectar a um Beacon</string>
+    <string name="beacon_role_host">Usar este aparelho</string>
+    <string name="beacon_role_selector_cd">Como usar o Beacon</string>
+
+    <!-- Anti-self-pairing guard -->
+    <string name="beacon_self_host_active_title">Este aparelho já é um Beacon</string>
+    <string name="beacon_self_host_active_body">Para parear, use outro celular na mesma rede Wi-Fi.</string>
+    <string name="beacon_self_host_open_action">Ver Modo Beacon</string>
+    <string name="beacon_self_detected_title">Este é o seu próprio aparelho</string>
+    <string name="beacon_self_detected_body">Ele não pode se conectar a si mesmo. Para receber as leituras, abra o Orbit em outro celular na mesma rede Wi-Fi.</string>
+    <string name="beacon_error_self_blocked">Este Beacon está neste mesmo aparelho. Use outro celular para parear e receber as leituras.</string>
+
+    <!-- Host mode control & header -->
+    <string name="beacon_host_title">Modo Beacon</string>
+    <string name="beacon_host_subtitle">Deixe este aparelho registrando os dados da sua Starlink e veja tudo em outro celular pelo Wi-Fi.</string>
+    <string name="beacon_host_switch_label">Ativar Modo Beacon</string>
+    <string name="beacon_host_switch_enabled">Ligado</string>
+    <string name="beacon_host_switch_disabled">Desligado</string>
+    <string name="beacon_host_battery_note">Funciona em segundo plano, mesmo com a tela apagada. Deixe o aparelho na tomada para não gastar a bateria.</string>
+    <string name="beacon_host_checklist_action">Preparação</string>
+    <string name="beacon_host_collector_view_action">Tela escura</string>
+
+    <!-- Activation checklist sheet -->
+    <string name="beacon_host_activation_title">Preparar este aparelho</string>
+    <string name="beacon_host_activation_intro">Confira estes três pontos e ative o Modo Beacon.</string>
+    <string name="beacon_host_step_wifi_title">Wi-Fi da Starlink</string>
+    <string name="beacon_host_step_wifi_body">Conecte este aparelho ao Wi-Fi da sua Starlink e teste se ele encontra a antena.</string>
+    <string name="beacon_host_step_wifi_probe_action">Testar antena</string>
+    <string name="beacon_host_step_wifi_probing">Procurando antena…</string>
+    <string name="beacon_host_step_wifi_ok">Antena encontrada</string>
+    <string name="beacon_host_step_wifi_fail">Antena não encontrada</string>
+    <string name="beacon_host_step_wifi_fail_help">Confira o Wi-Fi e teste de novo. Você também pode ativar agora: as leituras começam quando a antena responder.</string>
+    <string name="beacon_host_step_charger_title">Carregador (recomendado)</string>
+    <string name="beacon_host_step_charger_body">Na tomada, o aparelho consegue registrar sem pausas. Na bateria, o Android pode pausar as leituras para economizar energia.</string>
+    <string name="beacon_host_step_charger_plugged">Na tomada</string>
+    <string name="beacon_host_step_charger_battery">Na bateria</string>
+    <string name="beacon_host_step_notifications_title">Notificações</string>
+    <string name="beacon_host_step_notifications_body">Mostram que o Modo Beacon está ligado e permitem parar quando quiser. São necessárias para ativar.</string>
+    <string name="beacon_host_step_notifications_ok">Permitidas</string>
+    <string name="beacon_host_step_notifications_missing">Bloqueadas</string>
+    <string name="beacon_host_step_notifications_allow">Permitir</string>
+    <string name="beacon_host_notification_permission_help">Para ligar o Modo Beacon, permita as notificações do Orbit nas configurações. Confira também se “Coleta do Beacon” está ativada.</string>
+
+    <!-- Status card -->
+    <string name="beacon_host_state_collecting">Registrando</string>
+    <string name="beacon_host_state_unavailable">Antena não encontrada</string>
+    <string name="beacon_host_state_paused_storage">Problema no armazenamento</string>
+    <string name="beacon_host_state_starting">Iniciando…</string>
+    <string name="beacon_host_state_stopped">Parado</string>
+    <string name="beacon_host_last_sample_age">Última leitura</string>
+    <string name="beacon_host_sample_age_seconds">há %1$d s</string>
+    <string name="beacon_host_sample_age_minutes">há %1$d min</string>
+    <string name="beacon_host_sample_age_hours">há %1$d h</string>
+    <string name="beacon_host_records_label">Leituras guardadas</string>
+    <string name="beacon_host_pending_ack_label">Aguardando envio</string>
+    <string name="beacon_host_storage_used_label">Espaço usado</string>
+    <string name="beacon_host_lan_label">Endereço na rede</string>
+    <string name="beacon_host_lan_waiting">Conectando à rede…</string>
+    <string name="beacon_host_lan_error">Os outros celulares ainda não conseguem encontrar este Beacon. O Orbit vai tentar de novo.</string>
+    <string name="beacon_host_live_readings_title">Antena agora</string>
+    <string name="beacon_host_metric_download">Download</string>
+    <string name="beacon_host_metric_upload">Upload</string>
+    <string name="beacon_host_metric_latency">Latência</string>
+    <string name="beacon_host_metric_loss">Perda</string>
+    <string name="beacon_host_metric_power">Potência</string>
+    <string name="beacon_host_no_reading">—</string>
+    <string name="beacon_host_storage_error">Não foi possível abrir ou salvar as leituras. Confira o espaço livre e abra o Orbit de novo.</string>
+    <string name="beacon_host_storage_warning">Pouco espaço livre. As novas leituras foram pausadas para proteger as que ainda não foram enviadas.</string>
+    <string name="beacon_host_start_error">O Android não deixou o Modo Beacon iniciar. Confira o uso de bateria nas configurações do app e tente de novo.</string>
+
+    <!-- Clock health & recovery -->
+    <string name="beacon_host_clock_section">Horário das leituras</string>
+    <string name="beacon_host_clock_verified">Horário confirmado</string>
+    <string name="beacon_host_clock_waiting">Confirmando horário</string>
+    <string name="beacon_host_clock_changed">Relógio alterado</string>
+    <string name="beacon_host_clock_boot_unavailable">Horário não confirmado</string>
+    <string name="beacon_host_clock_more">Saiba mais</string>
+    <string name="beacon_host_clock_sheet_title">Horário das leituras</string>
+    <string name="beacon_host_clock_verified_help">O relógio deste aparelho foi conferido e as novas leituras são salvas com a hora certa.</string>
+    <string name="beacon_host_clock_waiting_help">As leituras já estão sendo guardadas. Elas recebem a hora assim que o relógio do aparelho for confirmado.</string>
+    <string name="beacon_host_clock_changed_help">A hora do aparelho mudou depois de ter sido confirmada. As leituras que já tinham hora confirmada continuam iguais.</string>
+    <string name="beacon_host_clock_boot_unavailable_help">Não foi possível confirmar quando este aparelho foi ligado. Por isso, algumas leituras podem ficar sem hora confirmada.</string>
+    <string name="beacon_host_clock_why">O horário certo mantém seu histórico em ordem. Quando há dúvida, o Orbit deixa a leitura sem hora confirmada em vez de inventar uma.</string>
+    <string name="beacon_host_unrecoverable_banner">Leituras sem hora confirmada: %1$s. Elas estão impedindo o envio das próximas.</string>
+    <string name="beacon_host_discard_action">Liberar envio (%1$s)</string>
+    <string name="beacon_host_discard_title">Remover leituras antigas?</string>
+    <string name="beacon_host_discard_message">Para liberar o envio, o Orbit vai remover as leituras mais antigas deste aparelho, até a última sem hora confirmada.\n\nSem hora confirmada: %1$s. As leituras com hora correta que vieram antes da última delas também serão removidas. As mais novas continuam guardadas.\n\nNão é possível desfazer.</string>
+    <string name="beacon_host_discard_confirm">Remover</string>
+    <string name="beacon_host_discard_done">Leituras removidas: %1$s</string>
+
+    <!-- Token invalidation notice -->
+    <string name="beacon_host_token_invalidated_body">Por segurança, o código de pareamento deste Beacon foi trocado. Pareie com o outro celular de novo para voltar a sincronizar.</string>
+    <string name="beacon_host_token_repair_action">Parear novamente</string>
+    <string name="beacon_host_token_ack_action">Entendi</string>
+
+    <!-- Redundancy banner -->
+    <string name="beacon_host_redundancy_title">Dois monitores ligados</string>
+    <string name="beacon_host_redundancy_body">O monitor do Orbit também está ligado neste aparelho. Como o Modo Beacon já registra a antena, você pode desligar o monitor para economizar bateria.</string>
+    <string name="beacon_host_redundancy_action">Desligar monitor</string>
+
+    <!-- Pairing sheet -->
+    <string name="beacon_host_pair_action">Parear outro celular</string>
+    <string name="beacon_host_pairing_title">Parear outro celular</string>
+    <string name="beacon_host_pairing_subtitle">No outro celular, abra o Orbit, vá em Beacon → Conectar a um Beacon e toque em Parear Beacon Android. Depois, leia o QR code ou aproxime os aparelhos.</string>
+    <string name="beacon_host_pairing_qr_cd">QR code para parear este Beacon</string>
+    <string name="beacon_host_pairing_qr_error">Não foi possível criar o QR code. Feche esta tela e tente de novo.</string>
+    <string name="beacon_host_pairing_nfc_preparing">Preparando NFC…</string>
+    <string name="beacon_host_pairing_nfc_active">Aproxime o outro celular (%1$d s)</string>
+    <string name="beacon_host_pairing_nfc_expired">O tempo acabou. Toque para tentar de novo.</string>
+    <string name="beacon_host_pairing_nfc_off">NFC desligado. Toque para abrir as configurações.</string>
+    <string name="beacon_host_pairing_nfc_unsupported">Este aparelho não tem NFC. Use o QR code.</string>
+    <string name="beacon_host_pairing_nfc_waiting_lan">Aguardando a conexão com a rede…</string>
+    <string name="beacon_host_pairing_nfc_transferred">Código enviado. Continue no outro celular.</string>
+    <string name="beacon_host_pairing_nfc_action_cd">Parear por NFC</string>
+    <string name="beacon_host_pairing_secure_note">Por segurança, esta tela não permite capturas. Os dados do pareamento não saem da sua rede local.</string>
+
+    <!-- Background / battery & migration -->
+    <string name="beacon_host_background_title">Funcionamento contínuo</string>
+    <string name="beacon_host_bg_autostart">Voltar ao reiniciar</string>
+    <string name="beacon_host_bg_autostart_on">Sim</string>
+    <string name="beacon_host_bg_autostart_off">Não</string>
+    <string name="beacon_host_bg_notifications">Notificações</string>
+    <string name="beacon_host_bg_allowed">Permitidas</string>
+    <string name="beacon_host_bg_blocked">Bloqueadas</string>
+    <string name="beacon_host_bg_battery">Bateria</string>
+    <string name="beacon_host_bg_battery_restricted">Uso em segundo plano restrito</string>
+    <string name="beacon_host_bg_battery_optimized">Economia pode pausar leituras</string>
+    <string name="beacon_host_bg_battery_unrestricted">Nenhuma restrição encontrada</string>
+    <string name="beacon_host_bg_help">Se as leituras pararem sozinhas, revise o uso de bateria nas configurações do app. Depois de “Forçar parada”, abra o Orbit para voltar a registrar.</string>
+    <string name="beacon_host_app_settings">Configurações do app</string>
+    <string name="beacon_host_migration_note">Já usa o app L-Shell Beacon? Antes de ativar aqui, sincronize até ele mostrar 0 registros pendentes. Depois, pareie novamente.</string>
+
+    <!-- Dark minimal view -->
+    <string name="beacon_host_collector_title">Modo Beacon</string>
+    <string name="beacon_host_collector_exit">Sair da tela escura</string>
+    <string name="beacon_host_collector_screen_note">A tela pode apagar normalmente. O Modo Beacon continua em segundo plano.</string>
+</resources>

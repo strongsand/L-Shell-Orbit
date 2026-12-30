@@ -1,8 +1,15 @@
 package io.github.strongsand.lshell
 
+import androidx.compose.ui.Alignment
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.shrinkHorizontally
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.core.spring
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.*
@@ -67,19 +74,29 @@ internal fun OrbitFilterChip(
     val container by androidx.compose.animation.animateColorAsState(
         if (selected) palette.primaryContainer else palette.surfaceContainerHigh,
         OrbitMotion.spec(OrbitMotionRole.STATE, LocalOrbitMotion.current), label = "filter surface")
+    val motion = LocalOrbitMotion.current
     val radius by animateDpAsState(if (selected) 16.dp else 28.dp,
-        OrbitMotion.spec(OrbitMotionRole.STATE, LocalOrbitMotion.current),
-        label = "filter shape")
-    FilterChip(selected = selected, onClick = onClick, enabled = enabled, label = label,
+        OrbitMotion.spec(OrbitMotionRole.SETTLE, motion), label = "filter shape")
+    FilterChip(selected = selected, onClick = onClick, enabled = enabled, label = {
+        if (leadingIcon != null) label() else Row(verticalAlignment = Alignment.CenterVertically) {
+            // The check opens its own space, so the neighbouring chips slide instead of jumping.
+            AnimatedVisibility(selected,
+                enter = if (motion) fadeIn(OrbitMotion.arrive(160)) + expandHorizontally(OrbitMotion.size(OrbitMotionRole.DISCLOSURE, true)) +
+                    scaleIn(OrbitMotion.spec(OrbitMotionRole.SETTLE, true), initialScale = .6f) else EnterTransition.None,
+                exit = if (motion) fadeOut(OrbitMotion.depart(90)) + shrinkHorizontally(OrbitMotion.size(OrbitMotionRole.STATE, true))
+                    else ExitTransition.None) {
+                Icon(OrbitSymbols.Check, null, Modifier.padding(end = 6.dp).size(18.dp))
+            }
+            label()
+        }
+    },
         modifier = modifier.pressMotion(interaction).heightIn(min = 48.dp), interactionSource = interaction,
         shape = RoundedCornerShape(radius), border = null,
         colors = FilterChipDefaults.filterChipColors(
             containerColor = container, labelColor = palette.onSurfaceVariant,
             selectedContainerColor = container, selectedLabelColor = palette.onPrimaryContainer,
             selectedLeadingIconColor = palette.onPrimaryContainer),
-        leadingIcon = leadingIcon ?: if (selected) {
-            { Icon(OrbitSymbols.Check, null, Modifier.size(18.dp)) }
-        } else null)
+        leadingIcon = leadingIcon)
 }
 
 @Composable

@@ -26,6 +26,13 @@ internal data class MetricChartScale(val maximum: Double, val pivot: Double? = n
 internal data class MetricTimeViewport(val start: Long, val end: Long) {
     val duration get() = (end - start).coerceAtLeast(1)
     fun time(fraction: Double) = start + (fraction.coerceIn(0.0, 1.0) * duration).toLong()
+
+    fun intersection(other: MetricTimeViewport): MetricTimeViewport? {
+        val overlapStart = maxOf(start, other.start)
+        val overlapEnd = minOf(end, other.end)
+        return if (overlapStart < overlapEnd) MetricTimeViewport(overlapStart, overlapEnd) else null
+    }
+
     companion object {
         fun focus(start: Long, end: Long, anchor: Long, fraction: Double): MetricTimeViewport {
             val span = (end - start).coerceAtLeast(1)

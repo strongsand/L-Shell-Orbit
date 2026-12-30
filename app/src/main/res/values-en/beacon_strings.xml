@@ -1,7 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="beacon_title">L-Shell Beacon</string>
-    <string name="beacon_subtitle">Continuous local collection without the phone</string>
     <string name="beacon_description">Beacon stores dish readings even when your phone is away. When the app reconnects to the same network, it syncs the pending records.</string>
     <string name="beacon_search">Find Beacon</string>
     <string name="beacon_configure">Set up Beacon</string>
@@ -23,16 +22,13 @@
     <string name="beacon_wifi_local_note">The credentials remain on Beacon and are not sent to the internet.</string>
     <string name="beacon_wifi_connecting">Connecting Beacon to the network…</string>
     <string name="beacon_wifi_connecting_body">This may take a few seconds.</string>
-    <string name="beacon_lan_searching">Looking for Beacon on the local network…</string>
     <string name="beacon_setup_complete">Beacon connected</string>
     <string name="beacon_setup_complete_body">%1$s is on the local network and ready to record Starlink history.</string>
     <string name="beacon_verify_network">Check on local network</string>
     <string name="beacon_paired_success">Beacon securely paired</string>
-    <string name="beacon_online_recording">On local network • collecting data</string>
     <string name="beacon_online_syncing">On local network • syncing</string>
     <string name="beacon_online_dishy_unavailable">On local network • dish unreachable</string>
     <string name="beacon_online_ready">On local network • waiting for collection</string>
-    <string name="beacon_online_storage_error">On local network • storage error</string>
     <string name="beacon_ready_to_configure">Ready to configure</string>
     <string name="beacon_offline">Beacon not found on the local network</string>
     <string name="beacon_pending">Data waiting to sync</string>
@@ -43,7 +39,6 @@
     <string name="beacon_last_sync">Last sync</string>
     <string name="beacon_storage">Storage used</string>
     <string name="beacon_retention">Estimated retention</string>
-    <string name="beacon_retention_days">%1$d days (depends on firmware)</string>
     <string name="beacon_firmware">Firmware</string>
     <string name="beacon_wifi">Wi-Fi</string>
     <string name="beacon_connected">Connected</string>
@@ -56,7 +51,7 @@
     <string name="beacon_view_history">View history</string>
     <string name="beacon_settings">Settings</string>
     <string name="beacon_forget">Forget Beacon</string>
-    <string name="beacon_forget_body">The pairing data stored on this phone will be removed.</string>
+    <string name="beacon_forget_body">This removes the pairing, the access key and the last sync record from this phone. You will need to pair again to receive readings.\n\nHistory already saved on this phone and readings stored on the Beacon will not be deleted.</string>
     <string name="beacon_back">Back</string>
     <string name="beacon_try_again">Try again</string>
     <string name="beacon_error_title">Beacon issue</string>
@@ -67,7 +62,7 @@
     <string name="beacon_error_pairing">Could not pair Beacon. Keep it near the phone and try again.</string>
     <string name="beacon_error_bond_inconsistent">The saved Bluetooth bond is no longer valid. Forget L-Shell Beacon in Android Bluetooth settings and try again.</string>
     <string name="beacon_error_credential">Could not prepare the secure connection. Try setting up Beacon again.</string>
-    <string name="beacon_error_sync">Could not sync the records. Check the details below before trying again.</string>
+    <string name="beacon_error_sync">Could not sync the readings. Check that the Beacon is on and on the same network.</string>
     <string name="beacon_benefit_history">Continuous history</string>
     <string name="beacon_benefit_outages">Outage recording</string>
     <string name="beacon_benefit_phone">Collection without the phone</string>
@@ -75,7 +70,7 @@
     <string name="beacon_benefit_local">Local operation</string>
     <string name="beacon_benefit_cloud">No cloud required</string>
     <string name="beacon_setup_intro">With firmware 0.1.0 installed on the ESP32:</string>
-    <string name="beacon_setup_steps">1. Power Beacon near the phone.\n2. Tap Set up Beacon.\n3. Choose the discovered device and accept Android pairing.\n4. Enter the local Wi-Fi network.\n5. Wait for Beacon to appear on the network.</string>
+    <string name="beacon_setup_steps">1. Power Beacon near the phone.\n2. Tap Set up ESP32 Beacon.\n3. Choose the discovered device and accept Android pairing.\n4. Enter the local Wi-Fi network.\n5. Wait for Beacon to appear on the network.</string>
     <string name="beacon_led_title">Beacon LED</string>
     <string name="beacon_led_states">Slow pulse: starting\nBlinking: waiting for pairing\nOff: normal operation\nFast blinking: synchronization\nError pattern: problem</string>
     <string name="beacon_button_title">Physical button</string>
@@ -85,7 +80,6 @@
     <string name="beacon_notifications">Beacon notifications</string>
     <string name="beacon_notify_offline">Alert when Beacon is not found on the local network</string>
     <string name="beacon_notify_dishy">Alert when the dish is unreachable</string>
-    <string name="beacon_requires_firmware">Local protocol v1</string>
     <string name="beacon_address">Local address</string>
     <string name="beacon_status">Status</string>
     <string name="beacon_unknown">Not reported</string>
@@ -94,7 +88,7 @@
     <string name="beacon_yes">Available</string>
     <string name="beacon_no">Unavailable</string>
     <string name="beacon_background_sync">Sync in background</string>
-    <string name="beacon_background_explanation">Syncs with Beacon on the local network at approximate intervals to save battery. Closing the app keeps the schedule; force stop may pause it until the next launch.</string>
+    <string name="beacon_background_explanation">Syncs with Beacon on the local network at approximate intervals to save battery. Closing the app keeps the schedule; force-stopping the app may pause it until the next launch.</string>
     <string name="beacon_background_interval">Every %1$d minutes</string>
     <string name="beacon_error_history_time">The capture time of some Beacon records could not be recovered. They remain on Beacon and have not been marked as synced.</string>
     <string name="beacon_management_title">Beacon maintenance</string>

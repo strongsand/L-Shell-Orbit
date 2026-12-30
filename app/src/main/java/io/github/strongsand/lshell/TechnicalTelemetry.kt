@@ -32,6 +32,36 @@ object TechnicalTelemetry {
         // cannot be distinguished from absence here; report them conservatively.
         field("rf", "is_snr_above_noise_floor", true.takeIf { proto.isSnrAboveNoiseFloor })
         field("rf", "is_snr_persistently_low", true.takeIf { proto.isSnrPersistentlyLow })
+        field("rf", "signal_quality", proto.signalQuality.takeIf { proto.hasSignalQuality() && it in 0f..1f })
+        field("terminal", "reboot_reason", proto.rebootReason.takeIf { proto.hasRebootReason() })
+        if (proto.hasDeviceInfo() || proto.hasDeviceState()) {
+            val mapped = io.github.strongsand.lshell.core.network.grpc.DishyTelemetryMapper.map(proto)
+            mapped.powerSave?.let { save ->
+                field("energy", "power_save_mode", save.enabled)
+                field("energy", "power_save_start_minutes", save.startMinutes)
+                field("energy", "power_save_duration_minutes", save.durationMinutes)
+            }
+            mapped.powerSource?.let { power ->
+                field("energy", "power_sources", power.supplies.joinToString().ifBlank { null })
+                field("energy", "unknown_power_source", true.takeIf { power.hasUnknownSupply })
+                field("energy", "battery_attached", power.battery?.attached)
+                field("energy", "battery_charging", power.battery?.charging)
+                field("energy", "state_of_charge_raw", power.battery?.stateOfChargeRaw)
+                field("energy", "battery_power_w", power.battery?.powerWatts)
+                field("energy", "battery_temperature_c", power.battery?.temperatureC)
+                field("energy", "battery_time_to_charge_minutes", power.battery?.minutesToCharge)
+                field("energy", "battery_time_to_empty_minutes", power.battery?.minutesToEmpty)
+                field("energy", "usbc_power_w", power.usbC?.powerWatts)
+                field("energy", "usbc_max_power_w", power.usbC?.maxPowerWatts)
+                field("energy", "usbc_source_detected", power.usbC?.sourceDetected)
+                field("energy", "usbc_sink_detected", power.usbC?.sinkDetected)
+                field("energy", "battery_ut_power_off_rf_idle_active", power.rfIdlePowerOffActive)
+                field("energy", "loss_of_ext_power_auto_off_enabled", power.externalPowerAutoOff)
+                field("energy", "loss_of_ext_power_auto_off_timeout_seconds", power.externalPowerTimeoutSeconds)
+                field("energy", "no_burst_auto_off_enabled", power.noBurstAutoOff)
+                field("energy", "no_burst_auto_off_timeout_seconds", power.noBurstTimeoutSeconds)
+            }
+        }
         field("obstruction", "boresight_azimuth_deg", number(proto.boresightAzimuthDeg))
         field("obstruction", "boresight_elevation_deg", number(proto.boresightElevationDeg))
         field("obstruction", "fraction_obstructed", number(proto.obstructionStats.fractionObstructed))
@@ -47,13 +77,16 @@ object TechnicalTelemetry {
 
     fun history(history: DishyGrpcClient.HistoryReading): List<TechnicalField> = buildList {
         add(TechnicalField("history", "current", "DishGetHistory", history.current.toString()))
+        history.batteryEvents.forEach {
+            add(TechnicalField("energy", it.alert.name, "DishGetHistory.event_log", it.startEpochMillis.toString()))
+        }
         val arrays = listOf("download_mbps" to history.downloadMbps, "upload_mbps" to history.uploadMbps,
             "latency_ms" to history.latencyMs, "drop_percent" to history.dropPercent,
-            "power_in_watts" to history.powerWatts)
+            "power_in_watts" to history.powerWatts, "power_consumption_watts" to history.consumptionWatts)
         arrays.forEach { (name, values) ->
             val ordered = historyValues(values, history.current)
             val valid = ordered.filter { it.isFinite() && it >= 0f && (name != "power_in_watts" || it > 0f) }
-            val group = if (name == "power_in_watts") "energy" else "history"
+            val group = if (name.startsWith("power_")) "energy" else "history"
             add(TechnicalField(group, "${name}_valid_count", "DishGetHistory", valid.size.toString()))
             add(TechnicalField(group, "${name}_mean", "DishGetHistory", valid.takeIf { it.isNotEmpty() }?.average()?.toString()))
             add(TechnicalField(group, "${name}_min", "DishGetHistory", valid.minOrNull()?.toString()))

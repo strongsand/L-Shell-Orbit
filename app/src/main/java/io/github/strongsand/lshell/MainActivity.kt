@@ -23,16 +23,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.expandVertically
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.animateFloatAsState
-import androidx.compose.animation.core.tween
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
@@ -42,12 +33,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.animation.animateColorAsState
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
@@ -57,7 +47,9 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.rememberTextMeasurer
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.zIndex
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.lifecycleScope
@@ -88,9 +80,14 @@ class MainActivity : ComponentActivity() {
 
     private fun applyLaunchIntent(source: Intent?) {
         requestedTestId.value = source?.getLongExtra(ConnectionTestService.EXTRA_ID, 0L)?.takeIf { it > 0L }
-        requestedTab.value = source?.getStringExtra("open_tab")
+        requestedTab.value = AppLaunchNavigation.resolveTabExtra(
+            openTab = source?.getStringExtra("open_tab"),
+            route = source?.getStringExtra(AppLaunchNavigation.ROUTE_EXTRA)
+        )
         requestedSessionId.value = source?.getStringExtra(TrafficSessionService.EXTRA_SESSION_ID)
         requestedReportEnd.value = source?.getLongExtra("report_end", -1L)?.takeIf { it > 0L }
+        // A report belongs to one antenna, so its notification also opens that antenna.
+        if (requestedReportEnd.value != null) AntennaProfiles.choose(this, AntennaScope.of(source?.getStringExtra("report_dish")))
         if (requestedTab.value != null) launchRequestId.intValue++
     }
 
@@ -121,10 +118,15 @@ class MainActivity : ComponentActivity() {
         if (savedInstanceState?.containsKey("launch_request_id") == true) {
             launchRequestId.intValue = savedInstanceState.getInt("launch_request_id")
         }
-        cancelWidgetRefresh(this)
-        DailyReportScheduler.catchUpOrSchedule(this)
-        ConnectionHealthSchedule.schedule(this)
-        AutomaticTestSchedule.configure(this)
+        // Stays here: Android only allows this start while the app is opening or visible.
+        DishyMonitorService.resumeIfEnabled(this)
+        // Schedules read files and the WorkManager database; the first frame does not wait for them.
+        lifecycleScope.launch(Dispatchers.IO) {
+            cancelWidgetRefresh(applicationContext)
+            DailyReportScheduler.catchUpOrSchedule(applicationContext)
+            ConnectionHealthSchedule.schedule(applicationContext)
+            AutomaticTestSchedule.configure(applicationContext)
+        }
         lifecycleScope.launch {
             try { TrafficSessionController.get(applicationContext).restoreFromVisibleApp() }
             catch (e: CancellationException) { throw e }
@@ -140,7 +142,7 @@ class MainActivity : ComponentActivity() {
                         when (event) {
                             Lifecycle.Event.ON_START -> {
                                 runtime.acquire(uiOwner, 2000L)
-                                lifecycleScope.launch { refreshLShellWidgets(applicationContext) }
+                                lifecycleScope.launch { OrbitWidgetUpdates.onAppVisible(applicationContext) }
                             }
                             Lifecycle.Event.ON_STOP -> runtime.release(uiOwner)
                             else -> Unit
@@ -156,6 +158,7 @@ class MainActivity : ComponentActivity() {
                 // Acesso direto ao valor do State sem delegação 'by' para compatibilidade total com Kotlin 2.x
                 val snapshot = repository.telemetryFlow.collectAsState(initial = DishySnapshot()).value
                 val samples = repository.samples.collectAsState().value
+                val signalSamples = repository.signalSamples.collectAsState().value
                 val livePower = repository.livePower.collectAsState().value
                 val events = repository.events.collectAsState().value
                 val terminalHistory = repository.history.collectAsState().value
@@ -164,7 +167,7 @@ class MainActivity : ComponentActivity() {
                     initialTestId = requestedTestId.value,
                     initialReportEnd = requestedReportEnd.value,
                     initialRequestId = launchRequestId.intValue, initialSessionId = requestedSessionId.value,
-                    livePower = livePower)
+                    livePower = livePower, signalSamples = signalSamples)
             } }
         }
     }
@@ -226,7 +229,18 @@ fun LShellTheme(
             onSurface = Color(0xFF242218), onSurfaceVariant = Color(0xFF625D4E))
     }
 
-    val resolvedColors = if (amoled) amoledPalette(colorScheme, LocalExperience.current.amoledColors) else colorScheme
+    val resolvedColors = if (amoled)
+        colorScheme.copy(
+            background = Color.Black, onBackground = Color(0xFFF2F2F2),
+            surface = Color.Black, onSurface = Color(0xFFF2F2F2),
+            surfaceDim = Color.Black, surfaceBright = Color(0xFF181818),
+            surfaceContainerLowest = Color.Black, surfaceContainerLow = Color(0xFF080808),
+            surfaceContainer = Color(0xFF0A0A0A), surfaceContainerHigh = Color(0xFF101010),
+            surfaceContainerHighest = Color(0xFF181818),
+            surfaceVariant = Color(0xFF101010), onSurfaceVariant = Color(0xFFBDBDBD),
+            outline = Color(0xFF666666), outlineVariant = Color(0xFF242424),
+            surfaceTint = Color.Black
+        ) else colorScheme
     MaterialTheme(
         colorScheme = resolvedColors,
         typography = DashDesign.typography,
@@ -247,39 +261,29 @@ fun DashboardScreen(snapshot: DishySnapshot, samples: List<TelemetrySample> = em
     val latestPower = if (snapshot.isOnline) recentAntennaPower(livePower, System.currentTimeMillis()) else null
     val dashboardScroll = rememberScrollState()
     val editorScroll = rememberCardEditorScroll(dashboardScroll)
-    BoxWithConstraints(Modifier.fillMaxSize()) {
-        val fontScale = LocalDensity.current.fontScale
-        val wide = maxWidth >= (760 * fontScale.coerceAtMost(1.4f)).dp
-        Column(Modifier.fillMaxSize().cardEditorViewport(editorScroll).verticalScroll(dashboardScroll)
-            .padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 24.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp),
-            horizontalAlignment = Alignment.CenterHorizontally) {
-            Column(Modifier.widthIn(max = 1120.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
-                DishStatusHeroCard(snapshot, latestPower)
-                SectionHeading(stringResource(R.string.rich_connection_now),
-                    stringResource(if (snapshot.isFromCache) R.string.rich_cached_metrics else R.string.rich_connection_hint),
-                    Modifier.expressiveReveal("dashboard-heading", 55))
-                AnimatedVisibility(snapshot.alerts.hasCriticalAlerts || snapshot.alerts.getActiveAlertsList().isNotEmpty(),
-                    enter = fadeIn(tween(180)) + expandVertically(
-                        spring(dampingRatio = 0.84f, stiffness = Spring.StiffnessMediumLow)),
-                    exit = fadeOut(tween(120)) + shrinkVertically(tween(180))) {
-                    AlertsCard(snapshot.alerts.getActiveAlertsList())
-                }
-                DashboardMetrics(snapshot, onOpenMetric = onOpenMetric, powerWatts = latestPower, editorScroll = editorScroll, samples = samples)
-                BeaconHomeCard(beaconState, onOpenBeacon)
-                HomeFeatureCards(onOpenSpeed, onOpenExtreme, onOpenExtremeHistory, onOpenReports)
-                TrafficSessionHomeRow(onOpenTraffic)
-                if (wide) {
-                    Row(horizontalArrangement = Arrangement.spacedBy(DashDesign.gap)) {
-                        Box(Modifier.weight(1f)) { ObstructionCard(snapshot) }
-                        Box(Modifier.weight(1f)) { HardwareInfoCard(snapshot) }
-                    }
-                } else {
-                    ObstructionCard(snapshot)
-                    HardwareInfoCard(snapshot)
-                }
-                Spacer(Modifier.height(8.dp))
+    val alerts = snapshot.alerts.getActiveAlertsList()
+    Column(Modifier.fillMaxSize().cardEditorViewport(editorScroll).verticalScroll(dashboardScroll)
+        .padding(horizontal = 16.dp).padding(top = 8.dp, bottom = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally) {
+        Column(Modifier.widthIn(max = 1120.dp).fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(16.dp)) {
+            // Equipment, power and the loss figure have their own place further down this screen.
+            Column {
+                DishStatusHeroCard(snapshot, brief = true)
+                // Keep the last alerts while the card closes, otherwise it empties before the exit motion.
+                val closing = remember { mutableStateOf(alerts) }
+                SideEffect { if (alerts.isNotEmpty()) closing.value = alerts }
+                OrbitDisclosureBody(alerts.isNotEmpty(), 16.dp) { AlertsCard(alerts.ifEmpty { closing.value }) }
             }
+            SectionHeading(stringResource(R.string.rich_connection_now),
+                stringResource(if (snapshot.isFromCache) R.string.rich_cached_metrics else R.string.rich_connection_hint),
+                Modifier.expressiveReveal("dashboard-heading", 55))
+            DashboardMetrics(snapshot, onOpenMetric = onOpenMetric, powerWatts = latestPower, editorScroll = editorScroll, samples = samples)
+            ObstructionCard(snapshot)
+            BeaconHomeCard(beaconState, onOpenBeacon)
+            HomeFeatureCards(onOpenSpeed, onOpenExtreme, onOpenExtremeHistory, onOpenReports)
+            TrafficSessionHomeRow(onOpenTraffic)
+            HomeEquipmentCard(snapshot)
+            Spacer(Modifier.height(8.dp))
         }
     }
 }
@@ -310,8 +314,16 @@ internal fun DashboardMetrics(snapshot: DishySnapshot, modifier: Modifier = Modi
             .mapValues { (_, kind) -> HomeSparklinePolicy.series(samples, kind) }
     }
     val showSparklines = snapshot.isOnline && !snapshot.isFromCache
-    val signal = if (available) signalLabel(snapshot.latency.isSnrAboveNoiseFloor) else stringResource(R.string.editorial_no_reading)
-    Box(modifier) {
+    val now = System.currentTimeMillis()
+    val signalAvailable = snapshot.hasFreshSignalStatus(now)
+    val quality = snapshot.freshSignalQuality(now)
+    val aboveNoise = snapshot.latency.isSnrAboveNoiseFloor.takeIf { signalAvailable }
+    val signal = when {
+        quality != null -> dishSignalPercentText(quality)
+        aboveNoise != null -> signalLabel(aboveNoise)
+        else -> stringResource(R.string.editorial_no_reading)
+    }
+    Box(modifier.zIndex(if (host.floatingGrid) 1f else 0f)) {
         EditableCardGrid(arrangement, host = host, label = { id ->
             stringResource(when (id) {
                 "download" -> R.string.traffic_download; "upload" -> R.string.traffic_upload
@@ -342,12 +354,13 @@ internal fun DashboardMetrics(snapshot: DishySnapshot, modifier: Modifier = Modi
                     sparkline = if (showSparklines) sparklines["latency"] else null,
                     onClick = if (arrangement.editing) null else ({ onOpenMetric(MetricDetailKind.LATENCY) }))
                 "signal" -> MetricCard(Modifier.fillMaxWidth(), stringResource(R.string.editorial_signal), signal,
-                    stringResource(when {
-                        !available || snapshot.latency.isSnrAboveNoiseFloor == null -> R.string.editorial_no_reading
-                        snapshot.latency.isSnrAboveNoiseFloor == true -> R.string.rich_signal_above
-                        else -> R.string.rich_signal_low
-                    }), OrbitSymbols.SignalCellularAlt,
-                    if (snapshot.latency.isSnrAboveNoiseFloor == false) palette.error else palette.primary,
+                    when {
+                        quality != null -> stringResource(R.string.dish_signal_snr_value, dishSnrText(quality))
+                        aboveNoise == true -> stringResource(R.string.rich_signal_above)
+                        aboveNoise == false -> stringResource(R.string.rich_signal_low)
+                        else -> null
+                    }, OrbitSymbols.SignalCellularAlt,
+                    if (aboveNoise == false) palette.error else palette.primary,
                     compact = compact, onClick = if (arrangement.editing) null else ({ onOpenMetric(MetricDetailKind.SIGNAL) }))
                 else -> EnergyMetricCard(powerWatts, available, compact = compact, emphasis = intensities["power"] ?: 0f,
                     sparkline = if (showSparklines) sparklines["power"] else null,
@@ -357,9 +370,11 @@ internal fun DashboardMetrics(snapshot: DishySnapshot, modifier: Modifier = Modi
     }
 }
 
+/** [brief] is the Home version: facts shown by other Home cards are not repeated here. */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-fun DishStatusHeroCard(snapshot: DishySnapshot, powerWatts: Float? = null, modifier: Modifier = Modifier) {
+fun DishStatusHeroCard(snapshot: DishySnapshot, powerWatts: Float? = null, modifier: Modifier = Modifier,
+                       keepPreviewOnNarrowLayout: Boolean = false, brief: Boolean = false) {
     val available = snapshot.isOnline && !snapshot.isFromCache
     val alerts = snapshot.alerts.getActiveAlertsList()
     val connected = available && snapshot.state == DishState.CONNECTED
@@ -371,36 +386,63 @@ fun DishStatusHeroCard(snapshot: DishySnapshot, powerWatts: Float? = null, modif
     }
     val status = if (snapshot.isFromCache) androidx.compose.ui.res.stringResource(R.string.editorial_no_dish_reading) else if (!snapshot.isOnline && snapshot.state == DishState.UNKNOWN)
         androidx.compose.ui.res.stringResource(R.string.editorial_waiting_dish) else dishStateLabel(snapshot.state)
-    val panel by animateColorAsState(
-        amoledCardColor(if (tone == HealthTone.DANGER) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer),
-        tween(DashDesign.motionMillis), label = "terminal panel")
+    val brand = stringResource(if (LocalExperience.current.technical) R.string.editorial_terminal_brand else R.string.editorial_dish_brand)
+    val hardware = dishModelLabel(snapshot.deviceInfo.hardwareVersion)
+        ?: snapshot.deviceInfo.hardwareVersion.ifBlank { stringResource(R.string.rich_terminal_overview) }
+    val summary = when {
+        !available -> stringResource(if (snapshot.isFromCache) R.string.rich_cached_status else R.string.rich_no_live_reading)
+        alerts.isNotEmpty() -> pluralStringResource(R.plurals.rich_terminal_warnings, alerts.size, alerts.size)
+        connected && snapshot.latency.popPingDropRate.isFinite() && snapshot.latency.popPingDropRate > 0f ->
+            if (brief) stringResource(R.string.home_loss_detected)
+            else stringResource(R.string.dashboard_loss, snapshot.latency.formattedDropRate)
+        connected -> stringResource(R.string.rich_operating)
+        else -> stringResource(R.string.rich_check_terminal)
+    }
+    val preview = HomePresentation.dishPreview(snapshot.deviceInfo.hardwareVersion)
+    val panel = amoledCardColor(if (tone == HealthTone.DANGER) MaterialTheme.colorScheme.errorContainer else MaterialTheme.colorScheme.primaryContainer)
     val onPanel = amoledCardContent(if (tone == HealthTone.DANGER) MaterialTheme.colorScheme.onErrorContainer else MaterialTheme.colorScheme.onPrimaryContainer)
-    Surface(modifier.fillMaxWidth().expressiveReveal("dish-status", 20).animateContentSize(
-        spring(dampingRatio = 0.88f, stiffness = Spring.StiffnessMediumLow)),
-        shape = DashDesign.hero, color = panel, contentColor = onPanel) {
+    Surface(modifier.fillMaxWidth().expressiveReveal("dish-status", 20).orbitContainer(panel, DashDesign.hero).orbitContentSize(),
+        shape = DashDesign.hero, color = Color.Transparent, contentColor = onPanel) {
         Column(Modifier.padding(16.dp).semantics(mergeDescendants = true) {}, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Column(Modifier.weight(1f)) {
-                    Text(androidx.compose.ui.res.stringResource(if (LocalExperience.current.technical) R.string.editorial_terminal_brand else R.string.editorial_dish_brand), style = MaterialTheme.typography.titleSmall)
-                    Text(snapshot.deviceInfo.hardwareVersion.ifBlank { stringResource(R.string.rich_terminal_overview) },
-                        style = MaterialTheme.typography.bodySmall, color = onPanel.copy(alpha = 0.8f))
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val typography = MaterialTheme.typography
+                val previewSize = (maxWidth * .35f).coerceAtMost(124.dp)
+                val previewFits = if (preview != null && maxWidth >= 280.dp) {
+                    val measurer = rememberTextMeasurer()
+                    val density = LocalDensity.current
+                    val textWidth = with(density) {
+                        maxOf(
+                            measurer.measure(brand, typography.titleSmall, softWrap = false).size.width.toDp(),
+                            if (brief) 0.dp else measurer.measure(hardware, typography.bodySmall, softWrap = false).size.width.toDp(),
+                            measurer.measure(status, typography.headlineLarge, softWrap = false).size.width.toDp(),
+                            measurer.measure(summary, typography.labelMedium, softWrap = false).size.width.toDp() + 38.dp,
+                        )
+                    }
+                    textWidth <= maxWidth - previewSize - 12.dp
+                } else false
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                            Column {
+                                Text(brand, style = typography.titleSmall)
+                                if (!brief) Text(hardware, style = typography.bodySmall, color = onPanel.copy(alpha = 0.8f))
+                            }
+                            OrbitStateText(status, typography.headlineLarge)
+                            HomeStatusPill(summary, tone)
+                        }
+                        if (preview != null && previewFits) {
+                            Image(painterResource(preview), contentDescription = null, modifier = Modifier.size(previewSize))
+                        }
+                    }
+                    if (preview != null && keepPreviewOnNarrowLayout && !previewFits) {
+                        Image(painterResource(preview), contentDescription = null,
+                            modifier = Modifier.align(Alignment.CenterHorizontally).size(88.dp))
+                    }
                 }
             }
-            Text(status, style = MaterialTheme.typography.headlineLarge)
-            HomeStatusPill(when {
-                !available -> stringResource(if (snapshot.isFromCache) R.string.rich_cached_status else R.string.rich_no_live_reading)
-                alerts.isNotEmpty() -> pluralStringResource(R.plurals.rich_terminal_warnings, alerts.size, alerts.size)
-                connected && snapshot.latency.popPingDropRate.isFinite() && snapshot.latency.popPingDropRate > 0f ->
-                    androidx.compose.ui.res.stringResource(R.string.dashboard_loss, snapshot.latency.formattedDropRate)
-                connected -> stringResource(R.string.rich_operating)
-                else -> stringResource(R.string.rich_check_terminal)
-            }, tone)
             HorizontalDivider(color = onPanel.copy(alpha = 0.12f))
-            AntennaStatusIndicators(snapshot, powerWatts)
-            if (snapshot.deviceInfo.softwareVersion.isNotBlank()) {
-                Text(stringResource(R.string.rich_software, snapshot.deviceInfo.softwareVersion), style = MaterialTheme.typography.bodySmall,
-                    color = onPanel.copy(alpha = 0.8f))
-            }
+            AntennaStatusIndicators(snapshot, powerWatts, brief)
         }
     }
 }
@@ -409,22 +451,32 @@ private data class HeroIndicatorContent(val label: String, val value: String, va
     val okay: Boolean, val icon: ImageVector, val spoken: String? = null)
 
 @Composable
-private fun AntennaStatusIndicators(snapshot: DishySnapshot, powerWatts: Float?) {
+private fun AntennaStatusIndicators(snapshot: DishySnapshot, powerWatts: Float?, brief: Boolean) {
     val volts = rememberPoeInputVolts(snapshot)
     val available = snapshot.isOnline && !snapshot.isFromCache
     val ethernet = snapshot.deviceInfo.ethSpeedMbps
     val missing = stringResource(R.string.editorial_no_reading)
     val normal = stringResource(R.string.rich_normal)
     val attention = stringResource(R.string.rich_attention)
+    // Null on dishes without a battery or USB-C, which keep the same indicators as before.
+    val power = snapshot.livePowerSource()
+    val battery = dishBatteryValue(power?.battery)
+    val usb = power?.let { dishUsbValue(it) }
+    val batteryLabel = stringResource(R.string.dish_supply_battery)
+    val usbLabel = stringResource(R.string.dish_supply_usbc)
     val thermalOkay = !snapshot.alerts.thermalThrottle && !snapshot.alerts.thermalShutdown
     val indicators = buildList {
         add(HeroIndicatorContent(stringResource(R.string.rich_temperature),
             if (!available) missing else if (thermalOkay) normal else attention,
             available, thermalOkay, OrbitSymbols.Thermostat))
-        add(HeroIndicatorContent(stringResource(R.string.editorial_power),
+        if (!brief) add(HeroIndicatorContent(stringResource(R.string.editorial_power),
             if (available && powerWatts != null) String.format(java.util.Locale.getDefault(), "%.1f W", powerWatts) else missing,
             available && powerWatts != null, !snapshot.alerts.powerSupplyThermalThrottle, OrbitSymbols.Bolt))
-        add(HeroIndicatorContent("Ethernet", if (!available || ethernet == null) missing
+        if (battery != null) add(HeroIndicatorContent(batteryLabel, battery, true, true, OrbitSymbols.ElectricBolt, "$batteryLabel: $battery"))
+        if (usb != null) add(HeroIndicatorContent(usbLabel, usb, true, true, OrbitSymbols.Bolt, "$usbLabel: $usb"))
+        // Home keeps the link speed only when it calls for attention.
+        if (!brief || (available && ethernet != null && ethernet < 1000))
+            add(HeroIndicatorContent("Ethernet", if (!available || ethernet == null) missing
             else if (ethernet >= 1000) "Gigabit" else "$ethernet Mbps",
             available && ethernet != null, (ethernet ?: 0) >= 1000, OrbitSymbols.SettingsEthernet))
         if (volts != null) {
@@ -477,6 +529,7 @@ private fun HeroIndicator(item: HeroIndicatorContent) {
 fun EnergyMetricCard(powerWatts: Float?, available: Boolean, modifier: Modifier = Modifier, compact: Boolean = false, onClick: (() -> Unit)? = null, emphasis: Float = 0f, sparkline: MetricHistorySeries? = null) {
     val validPower = powerWatts?.takeIf { it.isFinite() && it >= 0f }
     val colors = energyMetricColors()
+    val interaction = rememberPressSource()
     val sparklineSpace = remember { HomeSparklineSpace() }
     val textSpace = sparklineSpace.takeIf { sparkline != null }
     val value = validPower?.let { String.format(java.util.Locale.getDefault(), "%.1f", it) } ?: "—"
@@ -510,8 +563,8 @@ fun EnergyMetricCard(powerWatts: Float?, available: Boolean, modifier: Modifier 
     }
     }
     val cardModifier = modifier.fillMaxWidth().orbitSharedBounds("metric:POWER")
-        .expressiveReveal("power-card", 220).semantics(mergeDescendants = true) {}
-    if (onClick != null) Surface(onClick = hapticClick(action = onClick), modifier = cardModifier,
+        .expressiveReveal("power-card", 220).pressMotion(interaction, .97f).semantics(mergeDescendants = true) {}
+    if (onClick != null) Surface(onClick = hapticClick(action = onClick), interactionSource = interaction, modifier = cardModifier,
         shape = DashDesign.section, color = colors.container, contentColor = colors.onContainer, content = body)
     else Surface(cardModifier, shape = DashDesign.section, color = colors.container, contentColor = colors.onContainer, content = body)
 }
@@ -605,18 +658,32 @@ fun HardwareInfoCard(snapshot: DishySnapshot) {
         shape = DashDesign.section, color = MaterialTheme.colorScheme.surfaceContainerLow) {
         Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
             SectionHeading(stringResource(R.string.rich_equipment))
-            InfoRow(stringResource(R.string.rich_uptime), uptimeLabel(snapshot.deviceInfo.uptimeSeconds),
-                missing = snapshot.deviceInfo.uptimeSeconds <= 0L)
-            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
-            InfoRow(stringResource(R.string.ui_software), snapshot.deviceInfo.softwareVersion.ifBlank { "—" },
-                missing = snapshot.deviceInfo.softwareVersion.isBlank())
-            InfoRow(stringResource(R.string.ui_hardware), snapshot.deviceInfo.hardwareVersion.ifBlank { "—" },
-                missing = snapshot.deviceInfo.hardwareVersion.isBlank())
-            InfoRow(stringResource(R.string.domain_router_ethernet),
-                snapshot.deviceInfo.ethSpeedMbps?.let { "$it Mbps" } ?: stringResource(R.string.beacon_unknown),
-                missing = snapshot.deviceInfo.ethSpeedMbps == null)
+            HardwareInfoRows(snapshot)
         }
     }
+}
+
+@Composable
+internal fun HomeEquipmentCard(snapshot: DishySnapshot) {
+    ReportDisclosure(stringResource(R.string.rich_equipment), "home-equipment", summary = {
+        Text(stringResource(R.string.home_equipment_summary), style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }) { Column(verticalArrangement = Arrangement.spacedBy(2.dp)) { HardwareInfoRows(snapshot) } }
+}
+
+@Composable
+private fun HardwareInfoRows(snapshot: DishySnapshot) {
+    InfoRow(stringResource(R.string.rich_uptime), uptimeLabel(snapshot.deviceInfo.uptimeSeconds),
+        missing = snapshot.deviceInfo.uptimeSeconds <= 0L)
+    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
+    InfoRow(stringResource(R.string.ui_software), snapshot.deviceInfo.softwareVersion.ifBlank { "—" },
+        missing = snapshot.deviceInfo.softwareVersion.isBlank())
+    dishModelLabel(snapshot.deviceInfo.hardwareVersion)?.let { InfoRow(stringResource(R.string.dish_model), it) }
+    InfoRow(stringResource(R.string.ui_hardware), snapshot.deviceInfo.hardwareVersion.ifBlank { "—" },
+        missing = snapshot.deviceInfo.hardwareVersion.isBlank())
+    InfoRow(stringResource(R.string.domain_router_ethernet),
+        snapshot.deviceInfo.ethSpeedMbps?.let { "$it Mbps" } ?: stringResource(R.string.beacon_unknown),
+        missing = snapshot.deviceInfo.ethSpeedMbps == null)
 }
 
 @Composable

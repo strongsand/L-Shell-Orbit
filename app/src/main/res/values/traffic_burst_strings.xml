@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="traffic_burst_heading">Downloads intensos</string>
+    <string name="traffic_burst_empty">Nenhuma atividade intensa de download neste período.</string>
+    <string name="traffic_burst_ongoing">Em andamento</string>
+    <string name="traffic_burst_summary">Pico %1$s · %2$s · %3$s estimados</string>
+    <string name="traffic_burst_unknown_device">Dispositivo não identificado</string>
+    <string name="traffic_burst_one_device">Dispositivo provável: %1$s</string>
+    <string name="traffic_burst_two_devices">Dispositivos prováveis: %1$s</string>
+    <string name="traffic_burst_more">Mostrar mais</string>
+    <string name="traffic_burst_identify">Sugerir dispositivos</string>
+    <string name="traffic_burst_identify_hint">Usa contadores do roteador durante esta gravação. As sugestões ficam disponíveis até o app fechar por completo ou começar outra gravação.</string>
+</resources>

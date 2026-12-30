@@ -18,6 +18,33 @@ import org.junit.Test
 
 /** Loopback HTTP server and fixtures live only in tests, never in the Android panel. */
 class BeaconPowerHttpTest {
+    @Test fun modularStatusOverHttpDisablesAndRestoresOnlyRemoteEnergyReadings() = runBlocking {
+        server().use { server ->
+            val wire = fixture()
+            wire.getJSONObject("info").getJSONArray("capabilities").put(BEACON_MODE_CAPABILITY)
+            server.info = wire.getJSONObject("info").toString()
+            val operation = JSONObject().put("schema_version", 1).put("active_mode", "starlink")
+                .put("pending_mode", JSONObject.NULL).put("error", "none").put("energy_source", "simulated")
+                .put("available_modes", org.json.JSONArray(listOf("starlink", "energy_only", "complete")))
+                .put("sensor", JSONObject().put("state", "disabled"))
+            val status = wire.getJSONObject("status").put("operation", operation)
+            server.status = status.toString()
+            val client = BeaconPowerHttpClient(server.endpoint)
+            val disabled = client.read().getOrThrow()
+            assertEquals(BeaconOperatingMode.STARLINK, disabled.operation!!.active)
+            assertEquals(BeaconPowerCondition.DISABLED, disabled.electrical!!.condition)
+            assertNull(disabled.electrical!!.reading)
+            operation.put("active_mode", "energy_only").getJSONObject("sensor").put("state", "ready")
+            server.status = status.toString()
+            val energy = client.read().getOrThrow()
+            assertEquals(BeaconOperatingMode.ENERGY_ONLY, energy.operation!!.active)
+            assertEquals(48.0, energy.electrical!!.reading!!.powerW!!, 0.0)
+            assertEquals(BeaconPowerOrigin.SIMULATED, energy.electrical!!.reading!!.origin)
+            assertEquals(listOf("GET /v1/info", "GET /v1/status", "GET /v1/info", "GET /v1/status"), server.requests)
+            assertTrue(server.authorization.isEmpty()) // The external Lab adapter never sends commands/credentials.
+        }
+    }
+
     private fun fixture(): JSONObject = javaClass.getResourceAsStream("/beacon_power_http_contract.json")!!
         .bufferedReader().use { JSONObject(it.readText()) }
 

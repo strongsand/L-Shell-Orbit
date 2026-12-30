@@ -125,7 +125,10 @@ class TrafficAnalysisTest {
     @Test fun sessionRetainsOnlyMetadataAndRejectsInvalidLifecycle() {
         val s = TrafficSessionMetadata.start("  game  ",10_000,"UTC",id = "session")
         assertEquals("game",s.name)
-        try { TrafficSessionMetadata.finish(s,9_000); fail("backwards clock") } catch (_: IllegalArgumentException) {}
+        // A clock moved back must not leave the recording active forever; the end never precedes the start.
+        val ended = TrafficSessionMetadata.finish(s,9_000)
+        assertEquals(10_000L,ended.endedAt)
+        try { TrafficSessionMetadata.finish(ended,11_000); fail("already ended") } catch (_: IllegalArgumentException) {}
         try { TrafficSessionMetadata.decode(TrafficSessionMetadata.encode(listOf(s,s.copy(id = "other")))); fail("two active") }
         catch (_: IllegalArgumentException) {}
         assertFalse(TrafficSessionMetadata.encode(listOf(s)).contains("samples"))

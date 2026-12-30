@@ -1,0 +1,45 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="last_reading_at">Last reading · %1$s</string>
+    <string name="health_check_attention">Needs attention</string>
+    <string name="health_check_items">Checked items</string>
+    <string name="health_check_cached">The dish is not responding right now. These values may have changed.</string>
+    <string name="alignment_no_reading">No reading from the dish. Trying again…</string>
+    <string name="alignment_paused">No reading from the dish. Showing the last position, from %1$s.</string>
+    <string name="alignment_paused_help">Guidance returns when the dish responds.</string>
+    <string name="extreme_no_result">No result</string>
+    <plurals name="extreme_history_no_result">
+        <item quantity="one">%1$d test · no speed result</item>
+        <item quantity="other">%1$d tests · no speed result</item>
+    </plurals>
+    <string name="outages_low_coverage">Not enough monitoring in this period</string>
+    <string name="outages_monitored_time">Monitored time</string>
+    <string name="function_about_traffic">Download, upload and session recording</string>
+    <string name="function_about_history">What happened and when</string>
+    <string name="function_about_reports">Summary of the day, week and month</string>
+    <string name="function_about_outages">When it went down and for how long</string>
+    <string name="function_about_health">Mast, cable and view of the sky</string>
+    <string name="function_about_energy">Energy used today and dish power</string>
+    <string name="function_about_alignment">Help pointing the dish</string>
+    <string name="function_about_speed">Normal or extreme test</string>
+    <string name="function_about_scheduled">Tests at set times</string>
+    <string name="function_about_smart">Tests when the connection is idle</string>
+    <string name="function_about_results">Normal, automatic and extreme results</string>
+    <string name="function_about_beacon">Data collection while the app is closed</string>
+    <string name="function_about_settings">Theme, monitoring, reports and backup</string>
+    <string name="speed_test_again">Test again</string>
+    <string name="router_technical_summary">IPs, versions and boots</string>
+    <string name="router_latency_dish">Latency to the dish</string>
+    <string name="router_latency_pop">Latency to the POP</string>
+    <string name="router_boots">Boots</string>
+    <string name="router_alerts">Alerts</string>
+    <string name="antenna_technical_summary">Equipment, orientation, signal and events</string>
+    <string name="home_loss_detected">Packet loss detected</string>
+    <string name="home_equipment_summary">Uptime, versions and Ethernet</string>
+    <string name="health_latency_readings">Latency readings: %1$d</string>
+    <string name="report_no_occurrences">No events in this period.</string>
+    <string name="report_energy_signal">Signal and energy</string>
+    <string name="extreme_statistics_summary">Estimated data use, medians, extremes and loss</string>
+    <string name="extreme_rounds">Rounds</string>
+    <string name="extreme_rounds_summary">Result of each round</string>
+</resources>

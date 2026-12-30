@@ -26,6 +26,20 @@ The validator reads every entry and record before offering a restore preview.
 It rejects unsupported versions, malformed/inconsistent records, missing files,
 wrong counts/hashes, duplicate paths, non-allowlisted paths, encryption, symlinks,
 special files and unsafe compression/size/entry limits. V1 does not support ZIP64.
+
+Orbit schema 9 adds nullable signal quality, battery percentage, temperature,
+charging and internal-consumption fields. Schema 10 adds the nullable `dish_id` and
+the optional `antennas/profiles.jsonl` collection. Existing v1 archives omit them and
+restore with SQL NULL. Exports omit null extensions so original record keys
+remain stable. Older Orbit versions with the exact-field v1 validator may reject
+new archives containing these fields. Daily snapshot JSON can carry the new
+optional charts.
+
+Rows without a dish restore as "Previous history", never as the connected dish. A row
+already linked to a dish on this phone is recognised as the same row. For a profile
+present on both sides, the name and model stored on the phone win. Links between a
+Beacon without identification and a dish are not in the backup.
+
 Limits: 256 MiB ZIP, 1 GiB decompressed, 2 MiB JSONL line, 2 million records per
 collection, 48 nesting levels. Data is streamed through bounded private staging.
 Prepared file merges additionally allow up to 10,000 file operations and 128 MiB
@@ -84,9 +98,9 @@ details in the existing result ledger; analytical calculations are unchanged.
 
 ## Transactions and interruption
 
-SQLite records and a durable restore receipt commit in one transaction. A small
-additive schema upgrade adds only `backup_restore_receipts`, without rewriting
-history or changing source identities. A private journal prepares atomic file
+SQLite records and a durable restore receipt commit in one transaction. Schema 8
+adds `backup_restore_receipts` and schemas 9 and 10 add nullable columns
+without rewriting history or changing source identities. A private journal prepares atomic file
 merges and allowlisted preference writes before that transaction. If it fails,
 SQLite rolls back and no files/preferences are installed. If the process dies
 after the database commits, the next app/store initialization detects the receipt

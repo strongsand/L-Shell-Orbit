@@ -45,7 +45,7 @@ internal suspend fun readBeaconPowerDiagnostic(device: BeaconDevice,
 } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
 catch (error: Exception) { Result.failure(error) }
 
-enum class BeaconPowerCondition { WAITING, UNSUPPORTED, INVALID, VALID, PARTIAL, SENSOR_DISCONNECTED, STALE, OFFLINE }
+enum class BeaconPowerCondition { WAITING, UNSUPPORTED, INVALID, VALID, PARTIAL, SENSOR_DISCONNECTED, STALE, OFFLINE, DISABLED, UNCONFIGURED, SENSOR_ABSENT }
 enum class BeaconPowerOrigin { REAL, SIMULATED, UNAVAILABLE }
 
 /** One cold stream per visible panel; only transport results can become observations. */
@@ -76,8 +76,24 @@ data class BeaconPowerPayload(
 
 internal object BeaconPowerParser {
     fun parse(status: JSONObject, capabilities: Set<String>): BeaconPowerPayload {
+        val operation = BeaconModeProtocol.parse(status, capabilities)
+        if (BEACON_MODE_CAPABILITY in capabilities && operation == null)
+            return BeaconPowerPayload(BeaconPowerCondition.INVALID)
+        operation?.let {
+            // Mode metadata never upgrades unknown provenance to a real reading.
+            val unavailable = when {
+                it.sensorState == "unconfigured" -> BeaconPowerCondition.UNCONFIGURED
+                !it.active.energyEnabled -> BeaconPowerCondition.DISABLED
+                it.sensorState == "absent" -> BeaconPowerCondition.SENSOR_ABSENT
+                it.sensorState == "disconnected" -> BeaconPowerCondition.SENSOR_DISCONNECTED
+                it.sensorState == "invalid" -> BeaconPowerCondition.INVALID
+                it.sensorState == "stale" -> BeaconPowerCondition.STALE
+                else -> null
+            }
+            if (unavailable != null) return BeaconPowerPayload(unavailable)
+        }
         if (!status.has("electrical") || status.isNull("electrical")) return BeaconPowerPayload(
-            if (POWER_SIMULATION_CAPABILITY in capabilities) BeaconPowerCondition.WAITING else BeaconPowerCondition.UNSUPPORTED)
+            if (POWER_SIMULATION_CAPABILITY in capabilities || "electrical_v1" in capabilities) BeaconPowerCondition.WAITING else BeaconPowerCondition.UNSUPPORTED)
         return runCatching {
             val json = status.get("electrical") as? JSONObject ?: error("object")
             if (integer(json, "schema_version") != 1L) return BeaconPowerPayload(BeaconPowerCondition.UNSUPPORTED)

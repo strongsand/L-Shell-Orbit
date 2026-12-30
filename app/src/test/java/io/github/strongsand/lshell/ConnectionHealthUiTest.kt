@@ -59,6 +59,12 @@ class ConnectionHealthUiTest {
         val model = ui(report())
         assertTrue(model.insights.isEmpty()); assertNull(model.bestLatencyWindow)
     }
+    @Test fun highlightsSkipChangesAlreadyInTheComparisonCard() {
+        val changes = listOf(HealthChange("latency", -4.0, HealthTrend.IMPROVING), HealthChange("loss", -.8, HealthTrend.IMPROVING))
+        val model = ui(report().copy(changes = changes, insights = listOf("latency", "loss", "smart_bias")))
+        assertEquals(listOf("loss", "smart_bias"), model.highlights)
+        assertEquals(listOf("latency", "loss", "smart_bias"), model.insights)
+    }
     @Test fun insightLimitAndUnknownCodesAreSafe() {
         val r = report().copy(insights = listOf("unsupported", "smart_bias", "smart_bias"))
         assertEquals(listOf("smart_bias"), ui(r).insights)

@@ -13,6 +13,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import io.github.strongsand.lshell.beacon.BeaconState
+import io.github.strongsand.lshell.core.model.DishModel
 
 /** Presentation only: no new thresholds for telemetry or report grading. */
 internal object HomePresentation {
@@ -22,6 +23,10 @@ internal object HomePresentation {
         if (available && raw.isFinite()) formatted else "— $unit"
     fun stacked(widthDp: Float, fontScale: Float, minimumWidthDp: Float = 320f) =
         widthDp / fontScale.coerceAtLeast(1f) < minimumWidthDp
+
+    /** The only bundled artwork is the Rev4 panel; every other or unknown model goes without one. */
+    fun dishPreview(hardwareVersion: String): Int? =
+        R.drawable.dish_rev4_preview.takeIf { DishModel.fromHardware(hardwareVersion) == DishModel.REV4 }
 }
 
 /** Scoped home/device tones follow Monet, including light/dark/AMOLED palettes. */
@@ -37,7 +42,7 @@ internal object HomePresentation {
 
 @Composable internal fun HomeStatusPill(label: String, tone: HealthTone) {
     val colors = homeStatusColors(tone)
-    Surface(shape = DashDesign.pill, color = colors.container, contentColor = colors.foreground,
+    Surface(Modifier.orbitContainer(colors.container, DashDesign.pill), shape = DashDesign.pill, color = Color.Transparent, contentColor = colors.foreground,
         border = BorderStroke(1.dp, colors.foreground.copy(alpha = .16f))) {
         Row(Modifier.padding(horizontal = 10.dp, vertical = 5.dp), verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -74,7 +79,7 @@ internal fun beaconHomeLabel(state: BeaconState): Int = when (state) {
 
 @Composable internal fun homeMetricSpoken(number: String, unit: String): String {
     val spokenUnit = when (unit) {
-        "Mbps", "Mb/s" -> stringResource(R.string.rich_unit_mbps)
+        "Mbps" -> stringResource(R.string.rich_unit_mbps)
         "ms" -> stringResource(R.string.rich_unit_ms)
         "W" -> stringResource(R.string.rich_unit_watts)
         else -> unit

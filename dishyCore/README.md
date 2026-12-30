@@ -8,4 +8,4 @@ here. Protobuf Java Lite and gRPC Kotlin bindings are generated in this module.
 
 `terminalHistoryValue` preserves each ring array's independent presence.
 Consumers requiring NULL-versus-zero fidelity should use history arrays rather
-than scalar status defaults.
+than scalar status defaults. See [Android Beacon host](../docs/ANDROID-BEACON-HOST.md).

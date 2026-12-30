@@ -78,6 +78,56 @@ message DishGetStatusResponse {
     int32 eth_speed_mbps = 1016;
     bool is_snr_above_noise_floor = 1018;
     bool is_snr_persistently_low = 1022;
+    // Read as a number to preserve codes outside the known subset.
+    optional int32 reboot_reason = 1032;
+    // Local presence tracking for wire values explicitly sent by the terminal.
+    // See docs/DEVICE_PROTO_PROVENANCE.md for the archived descriptor.
+    optional float signal_quality = 1057;
+    PowerSourceStats power_source_stats = 1059;
+    optional bool battery_ut_power_off_rf_idle_active = 1060;
+    DishConfig config = 2000;
+}
+
+enum PowerSource {
+    POWER_SOURCE_UNKNOWN = 0;
+    USBC = 1;
+    BATTERY = 2;
+    reserved 3;
+}
+
+message PowerSourceStats {
+    repeated PowerSource power_sources = 1;
+    DishBatteryStats battery_stats = 2;
+    DishUsbcStats usbc_stats = 3;
+}
+
+message DishBatteryStats {
+    optional uint32 state_of_charge = 1;
+    optional bool is_charging = 2;
+    reserved 3;
+    optional bool battery_attached = 4;
+    optional float power_w = 5;
+    optional uint32 time_to_charge_minutes = 6;
+    optional uint32 time_to_empty_minutes = 7;
+    optional float temperature_c = 8;
+}
+
+message DishUsbcStats {
+    optional float power_w = 1;
+    optional float max_power_w = 2;
+    optional bool source_detected = 3;
+    optional bool sink_detected = 4;
+}
+
+// Read-only subset. No request or apply flags are declared.
+message DishConfig {
+    optional uint32 power_save_start_minutes = 4;
+    optional uint32 power_save_duration_minutes = 5;
+    optional bool power_save_mode = 6;
+    optional bool loss_of_ext_power_auto_off_enabled = 10;
+    optional bool no_burst_auto_off_enabled = 11;
+    optional uint32 loss_of_ext_power_auto_off_timeout_seconds = 12;
+    optional uint32 no_burst_auto_off_timeout_seconds = 13;
 }
 
 message DishOutage {
@@ -183,6 +233,18 @@ message DishGetHistoryResponse {
     repeated float uplink_throughput_bps = 1004;
     repeated float snr = 1005;
     repeated float power_in = 1010;
+    EventLog event_log = 1011;
+    repeated float power_consumption_w = 1012;
+}
+
+// Numeric reason preserves the other, unmodeled EventReason values.
+message EventLog {
+    repeated UXEvent events = 1;
+}
+
+message UXEvent {
+    int32 reason = 2;
+    int64 start_timestamp_ns = 3;
 }
 
 // Read-only subset of the Starlink router's local gRPC response.

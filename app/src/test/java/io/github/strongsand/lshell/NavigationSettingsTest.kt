@@ -11,8 +11,8 @@ import org.junit.Test
 class NavigationSettingsTest {
     @Test fun directoryContainsOnlyTheRequestedRoutesInOrder() {
         val expectedRoutes = listOf(
-            "TRAFFIC", "HISTORY", "REPORTS", "OUTAGES", "ENERGY", "ALIGNMENT",
-            "HEALTH", "SPEED", "SCHEDULED_TESTS", "SMART_TESTS", "EXTREME_HISTORY",
+            "TRAFFIC", "HISTORY", "REPORTS", "OUTAGES", "HEALTH", "ENERGY", "ALIGNMENT",
+            "SPEED", "SCHEDULED_TESTS", "SMART_TESTS", "TEST_RESULTS",
             "BEACON", "PREFERENCES"
         )
         val actualRoutes = orbitFunctions.map { it.route }
@@ -32,6 +32,15 @@ class NavigationSettingsTest {
             assertEquals(R.string.functions_tests, entry.group)
             assertTrue(MainTab.entries.any { it.name == route })
         }
+    }
+    @Test fun installationHealthIsMonitoringAndEveryEntryHasItsOwnDescription() {
+        assertEquals(R.string.functions_monitoring, orbitFunctions.single { it.route == "HEALTH" }.group)
+        assertEquals(orbitFunctions.size, orbitFunctions.map { it.description }.distinct().size)
+    }
+    @Test fun pagesWithTheirOwnHeadingDoNotRepeatItInTheTopBar() {
+        listOf(MainTab.REPORTS, MainTab.BEACON, MainTab.TRAFFIC, MainTab.PREFERENCES, MainTab.EXTREME,
+            MainTab.EXTREME_HISTORY, MainTab.ALIGNMENT).forEach { assertFalse(it in barTitledTabs) }
+        assertTrue(BottomNavigationPresentation.primaryTabs.none { it in barTitledTabs })
     }
     @Test fun removedShortcutsDoNotDeleteDestinationsAndSettingsHasItsOwnRoute() {
         val allRoutes = MainTab.entries.map { it.name }.toSet()

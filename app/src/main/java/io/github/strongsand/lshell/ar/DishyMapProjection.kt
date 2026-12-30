@@ -1,5 +1,7 @@
 package io.github.strongsand.lshell.ar
 
+import io.github.strongsand.lshell.ObstructionRevealPolicy
+import io.github.strongsand.lshell.SkyCellClass
 import io.github.strongsand.lshell.core.network.grpc.DishyGrpcClient.ObstructionMapReading
 import kotlin.math.*
 
@@ -11,6 +13,7 @@ class DishyMapProjection private constructor(private val map: ObstructionMapRead
     private val cx = (map.columns - 1) / 2f
     private val cy = (map.rows - 1) / 2f
     private val radius = min(cx, cy)
+    val degreesPerCell: Float get() = theta / radius
 
     fun region(azimuth: Float, elevation: Float): DishySkyRegion {
         if (!azimuth.isFinite() || !elevation.isFinite() || elevation !in 0f..90f) return DishySkyRegion.OUTSIDE
@@ -23,25 +26,13 @@ class DishyMapProjection private constructor(private val map: ObstructionMapRead
         return classify(map.usableFractions[row * map.columns + col])
     }
 
-    /** At most 24x24 cells, aggregated once off the drawing thread; no extrapolated holes. */
-    fun cells(): List<DishyOverlayCell> = buildList {
-        val stride = ceil(max(map.rows, map.columns) / 24.0).toInt().coerceAtLeast(1)
-        for (row in 0 until map.rows step stride) for (col in 0 until map.columns step stride) {
-            var worst = 1f; var valid = 0
-            for (y in row until min(row + stride, map.rows)) for (x in col until min(col + stride, map.columns)) {
-                val value = map.usableFractions[y * map.columns + x]
-                if (value.isFinite() && value in 0f..1f) { worst = min(worst, value); valid++ }
-            }
-            // Do not paint a whole tile when most of it was not measured.
-            val total = min(stride, map.rows - row) * min(stride, map.columns - col)
-            if (valid * 2 < total || valid == 0) continue
-            val east = (col + (min(stride, map.columns - col) - 1) / 2f - cx) / radius
-            val north = (cy - row - (min(stride, map.rows - row) - 1) / 2f) / radius
-            val radial = hypot(east, north)
-            if (radial > 1f) continue
-            add(DishyOverlayCell(((Math.toDegrees(atan2(east.toDouble(), north.toDouble())) + 360) % 360).toFloat(),
-                90f - radial * theta, classify(worst)))
-        }
+    /** One point per cell of the Antenna card. Clamp the clipped rim to the reported extent. */
+    fun cells(): List<DishyOverlayCell> = ObstructionRevealPolicy.cells(
+        map.columns, map.rows, map.usableFractions, terminalFrame = false, azimuthDegrees = 0f
+    ).map { point ->
+        val degrees = Math.toDegrees(atan2(point.east.toDouble(), point.north.toDouble()))
+        val azimuth = ((degrees + 360.0) % 360.0).toFloat()
+        DishyOverlayCell(azimuth, 90f - point.radius.coerceAtMost(1f) * theta, point.kind.skyRegion())
     }
 
     companion object {
@@ -53,11 +44,13 @@ class DishyMapProjection private constructor(private val map: ObstructionMapRead
                 map.rows.toLong() * map.columns != map.usableFractions.size.toLong()) return null
             return DishyMapProjection(map, theta)
         }
-        fun classify(usable: Float): DishySkyRegion = when {
-            !usable.isFinite() || usable !in 0f..1f -> DishySkyRegion.UNMAPPED
-            usable >= .995f -> DishySkyRegion.CLEAR
-            usable >= .75f -> DishySkyRegion.PARTIAL
-            else -> DishySkyRegion.OBSTRUCTED
-        }
+        fun classify(usable: Float): DishySkyRegion = ObstructionRevealPolicy.classify(usable).skyRegion()
     }
+}
+
+private fun SkyCellClass.skyRegion(): DishySkyRegion = when (this) {
+    SkyCellClass.UNREAD -> DishySkyRegion.UNMAPPED
+    SkyCellClass.CLEAR -> DishySkyRegion.CLEAR
+    SkyCellClass.PARTIAL -> DishySkyRegion.PARTIAL
+    SkyCellClass.BLOCKED -> DishySkyRegion.OBSTRUCTED
 }

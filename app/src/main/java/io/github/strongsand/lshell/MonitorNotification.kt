@@ -8,8 +8,8 @@ import java.util.Locale
 internal fun monitorMetricText(context: android.content.Context, reading: MonitorReading): String {
     fun metric(label: Int, value: Float?, unit: String) =
         "${context.getString(label)} ${value?.let { String.format(Locale.getDefault(), "%.1f", it) } ?: "—"} $unit"
-    return listOf(metric(R.string.traffic_download, reading.download, "Mb/s"),
-        metric(R.string.traffic_upload, reading.upload, "Mb/s"), metric(R.string.test_latency, reading.latency, "ms")).joinToString(" · ")
+    return listOf(metric(R.string.traffic_download, reading.download, "Mbps"),
+        metric(R.string.traffic_upload, reading.upload, "Mbps"), metric(R.string.test_latency, reading.latency, "ms")).joinToString(" · ")
 }
 
 internal fun applyMonitorMetricStyle(context: android.content.Context, normal: Notification, reading: MonitorReading): Notification {
@@ -25,8 +25,8 @@ private object MonitorMetricStyle {
         fun add(label: Int, value: Float?, unit: String) { value?.let {
             style.addMetric(Notification.Metric(Notification.Metric.FixedFloat(it, unit), context.getString(label)))
         } }
-        add(R.string.traffic_download, reading.download, "Mb/s")
-        add(R.string.traffic_upload, reading.upload, "Mb/s")
+        add(R.string.traffic_download, reading.download, "Mbps")
+        add(R.string.traffic_upload, reading.upload, "Mbps")
         add(R.string.test_latency, reading.latency, "ms")
         // Passive telemetry has no inherently critical metric or decorative semantic color.
         style.setCriticalMetric(Notification.MetricStyle.METRIC_INDEX_NONE)
